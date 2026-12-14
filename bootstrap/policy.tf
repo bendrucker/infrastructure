@@ -21,8 +21,9 @@ locals {
 #     workloads from each other and from this account, never from the control
 #     plane that creates them.
 #
-# Closing those needs a read-only role for the plan phase and a permissions
-# boundary on role creation. Both are follow-up work, tracked separately. The
+# Pull requests now plan under terraform-plan (below), so the first two are
+# reachable only from main. The third is not: see terraform_plan. Closing the
+# rest needs a permissions boundary on role creation, which is follow-up work. The
 # status quo before this file existed was a static key holding the
 # AdministratorAccess managed policy outright, so this is a narrowing either way.
 data "aws_iam_policy_document" "terraform" {
@@ -166,16 +167,30 @@ data "aws_iam_policy_document" "terraform" {
   # root module touches this role, so denying it costs nothing. It closes the
   # laziest path to admin, not every path: see the header comment.
   statement {
-    sid       = "DenySelfModification"
-    effect    = "Deny"
-    actions   = ["iam:*"]
-    resources = [aws_iam_role.terraform.arn]
+    sid     = "DenySelfModification"
+    effect  = "Deny"
+    actions = ["iam:*"]
+
+    resources = [
+      aws_iam_role.terraform.arn,
+      aws_iam_role.terraform_plan.arn,
+      aws_iam_openid_connect_provider.github_actions.arn,
+    ]
   }
 
   statement {
-    sid       = "GitHubActionsProvider"
-    actions   = ["iam:*OpenIDConnectProvider*"]
-    resources = ["arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"]
+    sid     = "StateBucket"
+    actions = ["s3:ListBucket"]
+
+    resources = [aws_s3_bucket.state.arn]
+  }
+
+  # The lockfile sits beside the state object, so the delete covers releasing
+  # the lock.
+  statement {
+    sid       = "StateObjects"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.state.arn}/infrastructure/*"]
   }
 }
 
@@ -183,4 +198,39 @@ resource "aws_iam_role_policy" "terraform" {
   name   = "terraform"
   role   = aws_iam_role.terraform.name
   policy = data.aws_iam_policy_document.terraform.json
+}
+
+# AWS's ReadOnlyAccess covers the refresh of everything the root module manages,
+# Identity Center included, so the plan role is not a second policy to keep in
+# step with policy.tf.
+resource "aws_iam_role_policy_attachment" "terraform_plan_read_only" {
+  role       = aws_iam_role.terraform_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+data "aws_iam_policy_document" "terraform_plan" {
+  # ReadOnlyAccess reads every object in the account, the document and photo
+  # archives included. A plan reads state and nothing else from S3.
+  statement {
+    sid           = "DenyObjectsOutsideState"
+    effect        = "Deny"
+    actions       = ["s3:GetObject", "s3:GetObjectVersion"]
+    not_resources = ["${aws_s3_bucket.state.arn}/infrastructure/*"]
+  }
+
+  # The member-account provider aliases assume this role to refresh. It is
+  # administrator inside each member account, so a plan is read-only here and
+  # not there. Read-only roles in member accounts would close that, and the root
+  # module would have to create them.
+  statement {
+    sid       = "MemberAccountAccess"
+    actions   = ["sts:AssumeRole"]
+    resources = ["arn:aws:iam::*:role/OrganizationAccountAccessRole"]
+  }
+}
+
+resource "aws_iam_role_policy" "terraform_plan" {
+  name   = "terraform-plan"
+  role   = aws_iam_role.terraform_plan.name
+  policy = data.aws_iam_policy_document.terraform_plan.json
 }

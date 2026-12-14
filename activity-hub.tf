@@ -257,9 +257,8 @@ output "activity_hub_cloudflare_api_token" {
 }
 
 # The hub repo manages the resources the removed blocks above drop, from an
-# `terraform/` root. Everything below is what that root needs to run: a workspace
-# pointed at the repo, and a Cloudflare token narrow enough that the repo can be
-# trusted with a plan. API Tokens Write is not on it, so the hub repo cannot
+# `terraform/` root. Below is the Cloudflare token that root runs as, narrow
+# enough that the repo can be trusted with a plan. API Tokens Write is not on it, so the hub repo cannot
 # widen its own grant and the three tokens above stay minted here.
 
 locals {
@@ -344,22 +343,5 @@ resource "cloudflare_account_token" "activity_hub_terraform" {
         ])),
       ])
     }
-  }
-}
-
-module "activity_hub_workspace" {
-  source = "./modules/app-workspace"
-
-  name                       = "activity-hub"
-  organization               = "bendrucker"
-  repository                 = "bendrucker/activity-hub"
-  github_app_installation_id = var.github_app_installation_id
-}
-
-removed {
-  from = tfe_variable.activity_hub_cloudflare_api_token
-
-  lifecycle {
-    destroy = false
   }
 }

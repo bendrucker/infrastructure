@@ -2,9 +2,9 @@
 # bendrucker/claude run can hold real AWS credentials with no path to the
 # management account's archives, Identity Center, or the roles in
 # bootstrap/. This file is the control plane for that account: it creates
-# the account, lays down the OIDC provider and role the bendrucker-claude
-# workspace runs as, and wires the workspace itself. The resources inside
-# the account belong to that repo's own terraform root.
+# the account and lays down the OIDC provider and role the bendrucker-claude
+# workspace runs as. The resources inside the account belong to that repo's
+# own terraform root.
 
 # The organization predates Terraform, created when Identity Center was
 # enabled. Adopting it makes account creation a resource reference instead
@@ -88,15 +88,14 @@ data "aws_iam_policy_document" "agents_terraform_trust" {
       values   = ["aws.workload.identity"]
     }
 
-    # Same shape as bootstrap: the audience alone is identical for every
-    # HCP Terraform organization, so the subject pins the organization and
-    # workspace. The project segment carries no security weight, and the
-    # workspace name comes from the module so a rename cannot silently
-    # break the credential exchange.
+    # The audience alone is identical for every HCP Terraform organization,
+    # so the subject pins the organization and workspace. The project
+    # segment carries no security weight. This trust goes away when the
+    # claude root moves to GitHub Actions like this one did.
     condition {
       test     = "StringLike"
       variable = "app.terraform.io:sub"
-      values   = ["organization:bendrucker:project:*:workspace:${module.bendrucker_claude_workspace.name}:run_phase:*"]
+      values   = ["organization:bendrucker:project:*:workspace:claude:run_phase:*"]
     }
   }
 }
@@ -134,43 +133,6 @@ resource "aws_iam_role_policy" "agents_terraform" {
 
 data "github_repository" "claude" {
   name = "claude"
-}
-
-module "bendrucker_claude_workspace" {
-  source = "./modules/app-workspace"
-
-  # Named after the repo, like the infrastructure workspace. The OIDC trust
-  # above follows the rename through the module's name output.
-  name                       = "claude"
-  organization               = "bendrucker"
-  repository                 = data.github_repository.claude.full_name
-  github_app_installation_id = var.github_app_installation_id
-}
-
-# The dynamic-credential pair, mirroring bootstrap/variables.tf. No secret
-# changes hands: each run exchanges its workload identity token for
-# credentials scoped by the role above. bendrucker/claude's one GitHub
-# Actions role, below, is reachable only from main, since a CI credential
-# reachable from fork pull requests is the leak this account exists to rule
-# out.
-resource "tfe_variable" "bendrucker_claude_aws_provider_auth" {
-  workspace_id = module.bendrucker_claude_workspace.id
-
-  category = "env"
-  key      = "TFC_AWS_PROVIDER_AUTH"
-  value    = "true"
-
-  description = "Makes runs exchange their workload identity token for AWS credentials."
-}
-
-resource "tfe_variable" "bendrucker_claude_aws_run_role_arn" {
-  workspace_id = module.bendrucker_claude_workspace.id
-
-  category = "env"
-  key      = "TFC_AWS_RUN_ROLE_ARN"
-  value    = aws_iam_role.agents_terraform.arn
-
-  description = "Role in the agents account that runs assume by OIDC. Minted in bendrucker/infrastructure."
 }
 
 # Claude Code cloud sessions sign S3 requests with an AWS SigV4 network
@@ -360,19 +322,4 @@ resource "aws_iam_role_policy" "agents_actions_sandbox" {
   name   = "s3"
   role   = aws_iam_role.agents_actions_sandbox.name
   policy = data.aws_iam_policy_document.agents_actions_sandbox.json
-}
-
-# The claude root writes this into the environment's AWS_ROLE_ARN variable.
-resource "tfe_variable" "bendrucker_claude_actions_sandbox" {
-  workspace_id = module.bendrucker_claude_workspace.id
-
-  category = "terraform"
-  key      = "actions_sandbox"
-  hcl      = true
-  value = jsonencode({
-    environment = local.claude_actions_sandbox_environment
-    role_arn    = aws_iam_role.agents_actions_sandbox.arn
-  })
-
-  description = "The deployment environment the actions-sandbox role trusts, and the role. Minted in bendrucker/infrastructure."
 }

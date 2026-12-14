@@ -1,37 +1,50 @@
-# federated_keys lets the workspace create federated identities. A credential
-# can only grant the scopes it holds, so the rest cover every credential the
-# workspace creates. Tags come from tagOwners entries naming tag:terraform in
-# tailscale/policy.hujson. Tailscale generates the audience.
+# Runs exchange a GitHub OIDC token, requested with each identity's audience,
+# for a Tailscale API token. Tailscale generates the audience and the client ID.
+#
+# federated_keys lets the apply identity create federated identities. A
+# credential can only grant the scopes it holds, so the rest cover every
+# credential the root module creates. Tags come from tagOwners entries naming
+# tag:terraform in tailscale/policy.hujson.
 resource "tailscale_federated_identity" "terraform" {
-  description = "HCP Terraform infrastructure workspace"
+  description = "infrastructure apply (GitHub Actions)"
   scopes      = ["policy_file", "oauth_keys", "auth_keys", "federated_keys"]
   tags        = ["tag:terraform"]
-  issuer      = "https://app.terraform.io"
-  subject     = "organization:bendrucker:project:*:workspace:${tfe_workspace.this.name}:run_phase:*"
+  issuer      = "https://token.actions.githubusercontent.com"
+  subject     = local.github_subject["production"]
 }
 
-# Runs receive the token as TFC_WORKLOAD_IDENTITY_TOKEN_TAILSCALE.
-resource "tfe_variable" "tailscale_workload_identity_audience" {
-  workspace_id = tfe_workspace.this.id
-
-  category = "env"
-  key      = "TFC_WORKLOAD_IDENTITY_AUDIENCE_TAILSCALE"
-  value    = tailscale_federated_identity.terraform.audience
-
-  description = "Makes runs request a workload identity token for Tailscale."
+# Plans refresh what the root module manages and write nothing.
+resource "tailscale_federated_identity" "terraform_plan" {
+  description = "infrastructure plan (GitHub Actions)"
+  scopes      = ["all:read"]
+  issuer      = "https://token.actions.githubusercontent.com"
+  subject     = local.github_subject["plan"]
 }
 
-resource "tfe_variable" "tailscale_oauth_client_id" {
-  workspace_id = tfe_workspace.this.id
+locals {
+  tailscale_identities = {
+    plan       = tailscale_federated_identity.terraform_plan
+    production = tailscale_federated_identity.terraform
+  }
 
-  category = "env"
-  key      = "TAILSCALE_OAUTH_CLIENT_ID"
-  value    = tailscale_federated_identity.terraform.id
-
-  description = "Federated identity runs exchange their workload identity token with."
+  tailscale_variables = merge([
+    for environment, identity in local.tailscale_identities : {
+      "${environment}/TAILSCALE_OAUTH_CLIENT_ID" = { environment = environment, value = identity.id }
+      "${environment}/TAILSCALE_AUDIENCE"        = { environment = environment, value = identity.audience }
+    }
+  ]...)
 }
 
-import {
-  to = tfe_variable.tailscale_oauth_client_id
-  id = "bendrucker/infrastructure/var-kUXZoo1mAXD7s7Y4"
+resource "github_actions_environment_variable" "tailscale" {
+  for_each = local.tailscale_variables
+
+  repository    = data.github_repository.infrastructure.name
+  environment   = local.environments[each.value.environment]
+  variable_name = split("/", each.key)[1]
+  value         = each.value.value
+
+  depends_on = [
+    github_repository_environment.plan,
+    github_repository_environment.production,
+  ]
 }

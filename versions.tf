@@ -33,16 +33,8 @@ terraform {
       source  = "tailscale/tailscale"
       version = "~> 0.29"
     }
-
-    tfe = {
-      source  = "hashicorp/tfe"
-      version = "~> 0.80"
-    }
   }
 
-  # `removed` with `lifecycle { destroy = false }` in dns.tf is 1.7. The old
-  # 0.13 floor had already been wrong since the first `import` block, which is
-  # 1.5, but nothing read it because every apply runs on the version Terraform
-  # Cloud pins.
-  required_version = ">= 1.7"
+  # The S3 backend's use_lockfile is 1.11. mise.toml pins the version runs use.
+  required_version = ">= 1.11"
 }
