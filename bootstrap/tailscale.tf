@@ -6,7 +6,7 @@
 # credential the root module creates. Tags come from tagOwners entries naming
 # tag:terraform in tailscale/policy.hujson.
 resource "tailscale_federated_identity" "terraform" {
-  description = "infrastructure apply (GitHub Actions)"
+  description = "GitHub Actions infrastructure apply"
   scopes      = ["policy_file", "oauth_keys", "auth_keys", "federated_keys"]
   tags        = ["tag:terraform"]
   issuer      = "https://token.actions.githubusercontent.com"
@@ -15,7 +15,7 @@ resource "tailscale_federated_identity" "terraform" {
 
 # Plans refresh what the root module manages and write nothing.
 resource "tailscale_federated_identity" "terraform_plan" {
-  description = "infrastructure plan (GitHub Actions)"
+  description = "GitHub Actions infrastructure plan"
   scopes      = ["all:read"]
   issuer      = "https://token.actions.githubusercontent.com"
   subject     = local.github_subject["plan"]
