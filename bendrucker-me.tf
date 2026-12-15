@@ -96,9 +96,8 @@ removed {
 }
 
 # The website repo manages its own DNS record and redirect ruleset from a
-# `terraform/` root. Everything below is what that root needs to run: a workspace
-# pointed at the repo, and a Cloudflare token narrow enough that the repo can be
-# trusted with a plan.
+# `terraform/` root. Below is the Cloudflare token that root runs as, narrow
+# enough that the repo can be trusted with a plan.
 
 locals {
   # One per resource the terraform root manages, plus the zone read every
@@ -153,31 +152,4 @@ resource "cloudflare_account_token" "bendrucker_me_terraform" {
       ])
     }
   }
-}
-
-module "bendrucker_me_workspace" {
-  source = "./modules/app-workspace"
-
-  name                       = "bendrucker-me"
-  organization               = "bendrucker"
-  repository                 = "bendrucker/bendrucker.me"
-  github_app_installation_id = var.github_app_installation_id
-}
-
-removed {
-  from = tfe_variable.bendrucker_me_cloudflare_api_token
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-# activity-hub is the second repo to get this grant, so the workspace moved
-# into a module. The credential variable stays here: not every workspace runs
-# as a Cloudflare token, so each caller declares its own variables. The
-# workspace already exists and is unchanged. Only its address is new.
-
-moved {
-  from = tfe_workspace.bendrucker_me
-  to   = module.bendrucker_me_workspace.tfe_workspace.this
 }

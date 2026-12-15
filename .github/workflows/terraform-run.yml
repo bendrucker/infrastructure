@@ -1,0 +1,139 @@
+name: Terraform run
+
+# One Terraform root, run as one of three modes. Pull requests plan, pushes to
+# main apply, and a schedule checks for drift. Plans and drift checks run in
+# the plan environment and never take the state lock, since they write nothing.
+# Applies run in production, which admits main alone.
+#
+# The environment supplies everything a run needs: AWS_ROLE_ARN, and for a
+# root that manages Tailscale, TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_AUDIENCE
+# as variables, CLOUDFLARE_API_TOKEN as a secret. App repos call this workflow
+# with their own environments.
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: plan, apply, or drift
+        type: string
+        required: true
+      working-directory:
+        description: The Terraform root, relative to the repository
+        type: string
+        default: .
+
+# Permissions come from the calling job. A permissions block here could only
+# narrow them, and an empty one would drop the id-token grant every run needs.
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.mode == 'apply' && 'production' || 'plan' }}
+
+    # Applies queue behind each other and are never cancelled mid-run.
+    concurrency:
+      group: terraform-${{ inputs.working-directory }}-${{ inputs.mode == 'apply' && 'apply' || github.run_id }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      GITHUB_TOKEN: ${{ github.token }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TAILSCALE_OAUTH_CLIENT_ID }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5.6.0
+        with:
+          working_directory: ${{ inputs.working-directory }}
+
+      - uses: aws-actions/configure-aws-credentials@v5.1.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      # The Tailscale provider exchanges this token when it is configured, at
+      # the start of the plan, well inside the token's lifetime.
+      - name: Request a Tailscale identity token
+        if: vars.TAILSCALE_AUDIENCE != ''
+        env:
+          AUDIENCE: ${{ vars.TAILSCALE_AUDIENCE }}
+        run: |
+          token=$(curl -fsSG \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=$AUDIENCE" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+          echo "::add-mask::$token"
+          echo "TAILSCALE_IDENTITY_TOKEN=$token" >> "$GITHUB_ENV"
+
+      - run: terraform init
+
+      - name: Plan
+        id: plan
+        env:
+          LOCK: ${{ inputs.mode == 'apply' && '-lock=true' || '-lock=false' }}
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -out=tfplan "$LOCK"
+          code=$?
+          set -e
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          {
+            echo '<details><summary>Plan</summary>'
+            echo
+            echo '```'
+            terraform show -no-color tfplan | head -c 60000
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # dependabot-auto-merge.yml merges a bump whose plan check passes, so a
+      # bump that would change infrastructure fails here and waits for review.
+      - name: Hold infrastructure changes from Dependabot
+        if: inputs.mode == 'plan' && github.actor == 'dependabot[bot]' && steps.plan.outputs.exitcode == '2'
+        run: |
+          echo "::error::This dependency bump changes infrastructure, so it needs review."
+          exit 1
+
+      - name: Apply
+        if: inputs.mode == 'apply' && steps.plan.outputs.exitcode == '2'
+        run: terraform apply tfplan
+
+      # One open issue per root. A clean check closes it.
+      - name: Report drift
+        if: inputs.mode == 'drift'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXITCODE: ${{ steps.plan.outputs.exitcode }}
+          TITLE: "Drift: ${{ inputs.working-directory }}"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --label drift --state open \
+            --json number,title --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+
+          if [ "$EXITCODE" -eq 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Plan is clean as of $RUN_URL."
+            fi
+            exit 0
+          fi
+
+          body=$(printf 'The scheduled plan found changes: %s\n\n```\n%s\n```\n' \
+            "$RUN_URL" "$(terraform show -no-color tfplan | head -c 60000)")
+
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh label create drift --repo "$GITHUB_REPOSITORY" --color D93F0B \
+              --description "A scheduled plan found changes" --force
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --label drift --body "$body"
+          fi

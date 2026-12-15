@@ -12,9 +12,9 @@ terraform {
       version = "~> 0.29"
     }
 
-    tfe = {
-      source  = "hashicorp/tfe"
-      version = "~> 0.65"
+    github = {
+      source  = "integrations/github"
+      version = "~> 6.0"
     }
   }
 }
