@@ -21,7 +21,8 @@ on:
         type: string
         default: .
 
-permissions: {}
+# Permissions come from the calling job. A permissions block here could only
+# narrow them, and an empty one would drop the id-token grant every run needs.
 
 jobs:
   terraform:
