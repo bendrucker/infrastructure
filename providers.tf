@@ -39,9 +39,8 @@ provider "tailscale" {
   identity_token_environment_variable_name = "TAILSCALE_IDENTITY_TOKEN"
 }
 
-# Reads GITHUB_TOKEN, which terraform-run.yml sets to an installation token for
-# the GitHub App named by the GH_APP_ID variable. The App holds write on app
-# repos' environments and Actions variables.
+# Runs read through the workflow's own GITHUB_TOKEN. Every github resource here
+# is a data source on a public repository.
 provider "github" {
   owner = "bendrucker"
 }

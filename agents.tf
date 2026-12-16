@@ -2,9 +2,11 @@
 # bendrucker/claude run can hold real AWS credentials with no path to the
 # management account's archives, Identity Center, or the roles in
 # bootstrap/. This file is the control plane for that account: it creates
-# the account, the roles and state bucket bendrucker/claude's terraform root
-# runs with, and the GitHub environments that hand those to its workflows. The
-# resources inside the account belong to that repo's own terraform root.
+# the account and the roles and state bucket bendrucker/claude's terraform
+# root runs with. The GitHub environments that hand those roles to its
+# workflows live in bootstrap/claude.tf, since writing another repository's
+# environments takes an admin token that no workflow holds. The resources
+# inside the account belong to that repo's own terraform root.
 
 # The organization predates Terraform, created when Identity Center was
 # enabled. Adopting it makes account creation a resource reference instead
@@ -227,42 +229,6 @@ resource "aws_s3_bucket_policy" "agents_terraform_state" {
   policy = data.aws_iam_policy_document.agents_terraform_state.json
 }
 
-# The environments the claude root's workflow runs in, written into that repo
-# through the GitHub App this root's runs authenticate as.
-resource "github_repository_environment" "claude_terraform" {
-  for_each = local.claude_terraform_environments
-
-  repository  = data.github_repository.claude.name
-  environment = each.value
-
-  dynamic "deployment_branch_policy" {
-    for_each = each.key == "apply" ? [true] : []
-
-    content {
-      protected_branches     = false
-      custom_branch_policies = true
-    }
-  }
-}
-
-resource "github_repository_environment_deployment_policy" "claude_terraform_main" {
-  repository     = data.github_repository.claude.name
-  environment    = github_repository_environment.claude_terraform["apply"].environment
-  branch_pattern = data.github_repository.claude.default_branch
-}
-
-resource "github_actions_environment_variable" "claude_terraform_role" {
-  for_each = {
-    plan  = aws_iam_role.agents_terraform_plan.arn
-    apply = aws_iam_role.agents_terraform.arn
-  }
-
-  repository    = data.github_repository.claude.name
-  environment   = github_repository_environment.claude_terraform[each.key].environment
-  variable_name = "AWS_ROLE_ARN"
-  value         = each.value
-}
-
 data "github_repository" "claude" {
   name = "claude"
 }
@@ -372,9 +338,9 @@ resource "aws_budgets_budget" "agents_s3" {
 
 # Jobs on the bendrucker/actions-sandbox runner take AWS credentials by GitHub
 # OIDC. bendrucker/claude is public, so the trust names a deployment
-# environment rather than the repository. The environment, below, admits only
+# environment rather than the repository. The environment admits only
 # main, so a workflow from a fork pull request never gets a token this role
-# accepts.
+# accepts. bootstrap/claude.tf manages the environment.
 locals {
   claude_actions_sandbox_environment = "actions-sandbox"
 }
@@ -453,37 +419,4 @@ resource "aws_iam_role_policy" "agents_actions_sandbox" {
   name   = "s3"
   role   = aws_iam_role.agents_actions_sandbox.name
   policy = data.aws_iam_policy_document.agents_actions_sandbox.json
-}
-
-resource "github_repository_environment" "claude_actions_sandbox" {
-  repository  = data.github_repository.claude.name
-  environment = local.claude_actions_sandbox_environment
-
-  deployment_branch_policy {
-    protected_branches     = false
-    custom_branch_policies = true
-  }
-}
-
-import {
-  to = github_repository_environment.claude_actions_sandbox
-  id = "claude:actions-sandbox"
-}
-
-resource "github_repository_environment_deployment_policy" "claude_actions_sandbox_main" {
-  repository     = data.github_repository.claude.name
-  environment    = github_repository_environment.claude_actions_sandbox.environment
-  branch_pattern = data.github_repository.claude.default_branch
-}
-
-resource "github_actions_environment_variable" "claude_actions_sandbox_role" {
-  repository    = data.github_repository.claude.name
-  environment   = github_repository_environment.claude_actions_sandbox.environment
-  variable_name = "AWS_ROLE_ARN"
-  value         = aws_iam_role.agents_actions_sandbox.arn
-}
-
-import {
-  to = github_actions_environment_variable.claude_actions_sandbox_role
-  id = "claude:actions-sandbox:AWS_ROLE_ARN"
 }
