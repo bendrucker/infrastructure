@@ -7,8 +7,10 @@ name: Terraform run
 #
 # The environment supplies everything a run needs: AWS_ROLE_ARN, and for a
 # root that manages Tailscale, TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_AUDIENCE
-# as variables, CLOUDFLARE_API_TOKEN as a secret. App repos call this workflow
-# with their own environments.
+# as variables, CLOUDFLARE_API_TOKEN as a secret. A root that writes to other
+# repositories sets GH_APP_ID and GH_APP_PRIVATE_KEY, and runs as that GitHub
+# App's installation instead of the workflow's token. App repos call this
+# workflow with their own environment names.
 on:
   workflow_call:
     inputs:
@@ -20,6 +22,14 @@ on:
         description: The Terraform root, relative to the repository
         type: string
         default: .
+      plan-environment:
+        description: The environment plans and drift checks run in
+        type: string
+        default: plan
+      apply-environment:
+        description: The environment applies run in, admitting main alone
+        type: string
+        default: production
 
 # Permissions come from the calling job. A permissions block here could only
 # narrow them, and an empty one would drop the id-token grant every run needs.
@@ -28,7 +38,7 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ inputs.mode == 'apply' && 'production' || 'plan' }}
+    environment: ${{ inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment }}
 
     # Applies queue behind each other and are never cancelled mid-run.
     concurrency:
@@ -42,7 +52,6 @@ jobs:
     env:
       TF_IN_AUTOMATION: "1"
       TF_INPUT: "0"
-      GITHUB_TOKEN: ${{ github.token }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TAILSCALE_OAUTH_CLIENT_ID }}
 
@@ -73,6 +82,34 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
           echo "::add-mask::$token"
           echo "TAILSCALE_IDENTITY_TOKEN=$token" >> "$GITHUB_ENV"
+
+      # The GitHub provider reads GITHUB_TOKEN.
+      - name: Select the GitHub token
+        env:
+          APP_ID: ${{ vars.GH_APP_ID }}
+          PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          WORKFLOW_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "GITHUB_TOKEN=$WORKFLOW_TOKEN" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          now=$(date +%s)
+          header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64)
+          payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$APP_ID" | b64)
+          signature=$(printf '%s.%s' "$header" "$payload" \
+            | openssl dgst -sha256 -sign <(printf '%s\n' "$PRIVATE_KEY") | b64)
+
+          app() {
+            curl -fsS -H "Authorization: Bearer $header.$payload.$signature" \
+              -H "Accept: application/vnd.github+json" "$@"
+          }
+          installation=$(app "$GITHUB_API_URL/users/$GITHUB_REPOSITORY_OWNER/installation" | jq -r .id)
+          token=$(app -X POST "$GITHUB_API_URL/app/installations/$installation/access_tokens" | jq -r .token)
+          echo "::add-mask::$token"
+          echo "GITHUB_TOKEN=$token" >> "$GITHUB_ENV"
 
       - run: terraform init
 
