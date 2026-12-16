@@ -2,7 +2,7 @@
 
 Everything that must exist before GitHub Actions can run the root module.
 
-Root module runs authenticate to AWS and Tailscale with GitHub OIDC, which requires an identity provider, roles, and federated identities. Neither can be created by the run that needs them, so they live here instead. This root also owns the state bucket and the `plan` and `production` environments those runs execute in.
+Root module runs authenticate to AWS and Tailscale with GitHub OIDC, which requires an identity provider, roles, and federated identities. Neither can be created by the run that needs them, so they live here instead. This root also owns the state bucket and the `plan` and `production` environments those runs execute in, and the `terraform-plan`, `terraform` and `actions-sandbox` environments in `bendrucker/claude` (`claude.tf`), whose roles the root module creates in the agents account.
 
 ## No secrets
 
@@ -33,3 +33,15 @@ terraform -chdir=bootstrap apply
 Run the apply in an interactive terminal. It waits for a typed `yes`.
 
 Commit the updated `terraform.tfstate` after an apply.
+
+### First apply of `claude.tf`
+
+`actions-sandbox` already has a branch policy for `main`. Import it before the first apply, or the apply fails creating a duplicate:
+
+```sh
+id=$(gh api repos/bendrucker/claude/environments/actions-sandbox/deployment-branch-policies \
+  --jq '.branch_policies[] | select(.name == "main") | .id')
+terraform -chdir=bootstrap import \
+  'github_repository_environment_deployment_policy.claude_main["actions-sandbox"]' \
+  "claude:actions-sandbox:$id"
+```
