@@ -19,13 +19,14 @@ Plans and applies for the root module run in GitHub Actions (`.github/workflows/
 Two independent Terraform root modules:
 
 - **Root (`/`)** — primary infrastructure: Cloudflare DNS for `bendrucker.me`, S3 archive buckets (documents, photos) via the `archive` module, IAM Identity Center, GitHub Actions OIDC. It is also the control plane for app repos that manage their own infrastructure: it keeps only what an app root cannot create for itself, such as IAM roles, OIDC trust, state buckets, and minted Cloudflare tokens. The GitHub environments and variables that hand those to an app repo's workflows live in `/bootstrap`, which applies locally with an admin token. Everything else in an app repo lives in that repo's own `terraform/` root. It also manages AWS Organizations member accounts (`agents.tf`, `performance.tf`) and the per-account OIDC roles app workspaces run as. Lambda source lives under `functions/`, zipped at plan time by the `archive` provider. Providers: AWS (`us-east-1`), Cloudflare, `tailscale`, `github`, `archive`. Authenticates to AWS and Tailscale with GitHub OIDC, with no static key.
-- **`/bootstrap`** — what must exist before a root module run can start: the state bucket, the GitHub OIDC provider, the `terraform` (apply) and `terraform-plan` roles, the Tailscale federated identities, the `plan` and `production` GitHub environments whose variables name them, and the environments `bendrucker/claude`'s workflows run in. Runs locally under `aws sso login` with state committed to git, so it holds no secrets. Providers: AWS, `tailscale`, `github`.
+- **`/bootstrap`** — what must exist before a root module run can start: the state bucket, the GitHub OIDC provider, the `terraform` (apply) and `terraform-plan` roles, the Tailscale federated identities, the `plan` and `production` GitHub environments whose variables name them, the environments `bendrucker/claude`'s workflows run in, and the `terraform-plan` and `terraform` environments app repos' `terraform/` roots run in (`apps.tf`). Runs locally under `aws sso login` with state committed to git, so it holds no secrets. Providers: AWS, `tailscale`, `github`.
 
 Dependabot manages weekly provider version bumps for both roots and GitHub Actions.
 
 ## Modules
 
 - `modules/archive` — S3 bucket with a lifecycle rule that transitions objects under the `Archive/` prefix to Glacier after 1 day. Parameterized by `name`.
+- `modules/app-root` — what an app repo's `terraform/` root runs as: `<name>-terraform-plan` and `<name>-terraform` roles trusting that repo's `terraform-plan` and `terraform` environments, state under `<name>/` in the state bucket, and its Cloudflare token in the Secrets Manager secret `terraform/<name>/cloudflare-api-token`. `bootstrap/apps.tf` creates the environments.
 
 ## CI
 
@@ -37,7 +38,7 @@ GitHub Actions on pull requests (`terraform.yml`):
 
 `infrastructure.yml` plans every PR in the `plan` environment under the read-only `terraform-plan` role, applies on push to `main` in the `production` environment, and runs a daily drift plan that opens or closes a `drift` issue. Plans skip the state lock. A Dependabot PR whose plan has changes fails its plan check, so `dependabot-auto-merge.yml` merges only bumps with a clean plan. Watch runs with `gh api repos/bendrucker/infrastructure/actions/runs`.
 
-`CLOUDFLARE_API_TOKEN` is a secret on each environment, and on Dependabot secrets for Dependabot's plans. Runs authenticate the `github` provider with the workflow's own token, so the root module only reads GitHub. `terraform-run.yml` is reusable: app repos call it with their own `plan-environment` and `apply-environment`.
+`CLOUDFLARE_API_TOKEN` is a secret on each environment, and on Dependabot secrets for Dependabot's plans. An app root's environments set `CLOUDFLARE_API_TOKEN_SECRET` instead, and the run reads the token from Secrets Manager, so rotating one is a replace in this root. Runs authenticate the `github` provider with the workflow's own token, so the root module only reads GitHub. `terraform-run.yml` is reusable: app repos call it with their own `plan-environment` and `apply-environment`.
 
 ## Conventions
 

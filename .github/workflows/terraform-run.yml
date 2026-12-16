@@ -7,8 +7,9 @@ name: Terraform run
 #
 # The environment supplies everything a run needs: AWS_ROLE_ARN, and for a
 # root that manages Tailscale, TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_AUDIENCE
-# as variables, CLOUDFLARE_API_TOKEN as a secret. App repos call this workflow
-# with their own environment names.
+# as variables, and CLOUDFLARE_API_TOKEN as a secret or, for an app root,
+# CLOUDFLARE_API_TOKEN_SECRET naming a Secrets Manager secret. App repos call
+# this workflow with their own environment names.
 on:
   workflow_call:
     inputs:
@@ -51,7 +52,6 @@ jobs:
       TF_IN_AUTOMATION: "1"
       TF_INPUT: "0"
       GITHUB_TOKEN: ${{ github.token }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TAILSCALE_OAUTH_CLIENT_ID }}
 
     steps:
@@ -67,6 +67,23 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-east-1
+
+      # An app root reads its token from Secrets Manager through the role above.
+      # The infrastructure root holds its own as an environment secret.
+      - name: Select the Cloudflare token
+        env:
+          SECRET_ID: ${{ vars.CLOUDFLARE_API_TOKEN_SECRET }}
+          ENVIRONMENT_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$SECRET_ID" ]; then
+            token=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)
+          else
+            token=$ENVIRONMENT_TOKEN
+          fi
+          if [ -n "$token" ]; then
+            echo "::add-mask::$token"
+            echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          fi
 
       # The Tailscale provider exchanges this token when it is configured, at
       # the start of the plan, well inside the token's lifetime.

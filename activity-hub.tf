@@ -345,3 +345,17 @@ resource "cloudflare_account_token" "activity_hub_terraform" {
     }
   }
 }
+
+data "github_repository" "activity_hub" {
+  name = "activity-hub"
+}
+
+module "activity_hub_root" {
+  source = "./modules/app-root"
+
+  name                        = "activity-hub"
+  repository                  = data.github_repository.activity_hub.full_name
+  github_actions_provider_arn = local.github_actions_provider_arn
+  state_bucket                = "ben-drucker-terraform-state"
+  cloudflare_api_token        = cloudflare_account_token.activity_hub_terraform.value
+}

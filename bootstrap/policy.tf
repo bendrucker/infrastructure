@@ -178,6 +178,20 @@ data "aws_iam_policy_document" "terraform" {
     ]
   }
 
+  # App roots read their Cloudflare tokens from these secrets, and the root
+  # module writes them (modules/app-root).
+  statement {
+    sid       = "AppRootSecrets"
+    actions   = ["secretsmanager:*"]
+    resources = ["arn:aws:secretsmanager:us-east-1:${local.account_id}:secret:terraform/*"]
+  }
+
+  statement {
+    sid       = "ListSecrets"
+    actions   = ["secretsmanager:ListSecrets"]
+    resources = ["*"]
+  }
+
   statement {
     sid     = "StateBucket"
     actions = ["s3:ListBucket"]
@@ -216,6 +230,15 @@ data "aws_iam_policy_document" "terraform_plan" {
     effect        = "Deny"
     actions       = ["s3:GetObject", "s3:GetObjectVersion"]
     not_resources = ["${aws_s3_bucket.state.arn}/infrastructure/*"]
+  }
+
+  # ReadOnlyAccess withholds secret values, and refreshing a secret version
+  # reads one. These hold app-root tokens that this role can already read in
+  # state.
+  statement {
+    sid       = "AppRootSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:aws:secretsmanager:us-east-1:${local.account_id}:secret:terraform/*"]
   }
 
   # The member-account provider aliases assume this role to refresh. It is
