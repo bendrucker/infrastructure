@@ -62,19 +62,20 @@ resource "tailscale_federated_identity" "vm" {
 }
 
 # The launcher passes the audience to sts:GetWebIdentityToken and the ID to
-# Tailscale's token exchange. Neither is secret.
-resource "aws_ssm_parameter" "vm_tailscale_client_id" {
+# Tailscale's token exchange. Neither is secret, but secrets and config the
+# launcher reads share one store, as one JSON document per consumer.
+resource "aws_secretsmanager_secret" "vm_tailscale" {
   provider = aws.performance
 
-  name  = "/vm/tailscale-client-id"
-  type  = "String"
-  value = tailscale_federated_identity.vm.id
+  name = "vm/tailscale"
 }
 
-resource "aws_ssm_parameter" "vm_tailscale_audience" {
+resource "aws_secretsmanager_secret_version" "vm_tailscale" {
   provider = aws.performance
 
-  name  = "/vm/tailscale-audience"
-  type  = "String"
-  value = tailscale_federated_identity.vm.audience
+  secret_id = aws_secretsmanager_secret.vm_tailscale.id
+  secret_string = jsonencode({
+    client_id = tailscale_federated_identity.vm.id
+    audience  = tailscale_federated_identity.vm.audience
+  })
 }
