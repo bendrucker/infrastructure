@@ -29,11 +29,11 @@ Dependabot manages weekly provider version bumps for both roots and GitHub Actio
 
 ## CI
 
-GitHub Actions on pull requests:
-- `tflint` via reviewdog
-- `terraform fmt` with auto-commit if formatting changes are needed
+GitHub Actions on pull requests (`terraform.yml`):
+- `tflint --recursive`, with the root `.tflint.hcl` applied to every root and module
+- `terraform fmt -recursive` with auto-commit if formatting changes are needed
 
-Both run at the repository root without recursion, so neither covers `bootstrap/`. The `terraform-check.sh` Stop hook validates locally, scoped to the directories containing `.tf`/`.tfvars` files the session edited.
+`mise.toml` pins both tools. The `terraform-check.sh` Stop hook validates locally, scoped to the directories containing `.tf`/`.tfvars` files the session edited.
 
 `infrastructure.yml` plans every PR in the `plan` environment under the read-only `terraform-plan` role, applies on push to `main` in the `production` environment, and runs a daily drift plan that opens or closes a `drift` issue. Plans skip the state lock. A Dependabot PR whose plan has changes fails its plan check, so `dependabot-auto-merge.yml` merges only bumps with a clean plan. Watch runs with `gh api repos/bendrucker/infrastructure/actions/runs`.
 

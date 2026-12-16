@@ -1,39 +1,40 @@
 name: Terraform
+
 on:
-  - pull_request
+  pull_request:
+
+permissions: {}
+
 jobs:
   tflint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - name: "Checkout"
-        uses: actions/checkout@master
-      - name: Install Terraform
-        run: |
-          curl -LO https://raw.github.com/robertpeteuil/terraform-installer/master/terraform-install.sh
-          chmod +x terraform-install.sh
-          ./terraform-install.sh -a
-      - name: terraform init
-        run: terraform init -backend=false
-      - name: tflint
-        uses: reviewdog/action-tflint@master
+      - uses: actions/checkout@v7.0.1
         with:
-          github_token: ${{ secrets.github_token }}
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5.6.0
+
+      # Every root and module shares the one config at the repository root.
+      - run: tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+
   fmt:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - name: "Checkout"
-        uses: actions/checkout@master
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.head_ref }}
-      - name: terraform fmt
-        uses: hashicorp/terraform-github-actions@master
-        with:
-          tf_actions_version: "latest"
-          tf_actions_subcommand: "fmt"
-          tf_actions_comment: false
-          tf_actions_fmt_write: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: jdx/mise-action@v5.6.0
+
+      - run: terraform fmt -recursive
+
       - uses: stefanzweifel/git-auto-commit-action@v7.3.1
         with:
           commit_message: terraform fmt

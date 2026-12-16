@@ -1,11 +1,8 @@
 {
   "mcpServers": {
     "terraform": {
-      "command": "sh",
-      "args": [
-        "-c",
-        "TFE_TOKEN=$(terraform-credentials-keychain get app.terraform.io | jq -r .token) exec go tool terraform-mcp-server stdio --toolsets=registry,registry-private,terraform"
-      ]
+      "command": "go",
+      "args": ["tool", "terraform-mcp-server", "stdio", "--toolsets=registry"]
     },
     "cloudflare-docs": {
       "type": "sse",
