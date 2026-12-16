@@ -8,7 +8,7 @@ name: Terraform run
 # The environment supplies everything a run needs: AWS_ROLE_ARN, and for a
 # root that manages Tailscale, TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_AUDIENCE
 # as variables, CLOUDFLARE_API_TOKEN as a secret. App repos call this workflow
-# with their own environments.
+# with their own environment names.
 on:
   workflow_call:
     inputs:
@@ -20,6 +20,14 @@ on:
         description: The Terraform root, relative to the repository
         type: string
         default: .
+      plan-environment:
+        description: The environment plans and drift checks run in
+        type: string
+        default: plan
+      apply-environment:
+        description: The environment applies run in, admitting main alone
+        type: string
+        default: production
 
 # Permissions come from the calling job. A permissions block here could only
 # narrow them, and an empty one would drop the id-token grant every run needs.
@@ -28,7 +36,7 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ inputs.mode == 'apply' && 'production' || 'plan' }}
+    environment: ${{ inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment }}
 
     # Applies queue behind each other and are never cancelled mid-run.
     concurrency:

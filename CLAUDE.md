@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Personal infrastructure managed by Terraform. Uses Terraform Cloud (HCP Terraform) as the remote backend with auto-apply enabled.
+Personal infrastructure managed by Terraform, run in GitHub Actions with state in S3.
 
 ## Commands
 
@@ -18,8 +18,8 @@ Plans and applies for the root module run in GitHub Actions (`.github/workflows/
 
 Two independent Terraform root modules:
 
-- **Root (`/`)** — primary infrastructure: Cloudflare DNS for `bendrucker.me`, S3 archive buckets (documents, photos) via the `archive` module, IAM Identity Center, GitHub Actions OIDC. It is also the control plane for app repos that manage their own infrastructure: it keeps only what an app root cannot create for itself, such as IAM roles, OIDC trust, and minted Cloudflare tokens. Repo-specific config (GitHub environments, deployment policies, Actions variables and secrets) lives in the app repo's own `terraform/` root. It also manages AWS Organizations member accounts (`agents.tf`, `performance.tf`) and the per-account OIDC roles app workspaces run as. Lambda source lives under `functions/`, zipped at plan time by the `archive` provider. Providers: AWS (`us-east-1`), Cloudflare, `tailscale`, `github`, `archive`. Authenticates to AWS and Tailscale with GitHub OIDC, with no static key.
-- **`/bootstrap`** — what must exist before a root module run can start: the state bucket, the GitHub OIDC provider, the `terraform` (apply) and `terraform-plan` roles, the Tailscale federated identities, and the `plan` and `production` GitHub environments whose variables name them. Runs locally under `aws sso login` with state committed to git, so it holds no secrets. Providers: AWS, `tailscale`, `github`.
+- **Root (`/`)** — primary infrastructure: Cloudflare DNS for `bendrucker.me`, S3 archive buckets (documents, photos) via the `archive` module, IAM Identity Center, GitHub Actions OIDC. It is also the control plane for app repos that manage their own infrastructure: it keeps only what an app root cannot create for itself, such as IAM roles, OIDC trust, state buckets, and minted Cloudflare tokens. The GitHub environments and variables that hand those to an app repo's workflows live in `/bootstrap`, which applies locally with an admin token. Everything else in an app repo lives in that repo's own `terraform/` root. It also manages AWS Organizations member accounts (`agents.tf`, `performance.tf`) and the per-account OIDC roles app workspaces run as. Lambda source lives under `functions/`, zipped at plan time by the `archive` provider. Providers: AWS (`us-east-1`), Cloudflare, `tailscale`, `github`, `archive`. Authenticates to AWS and Tailscale with GitHub OIDC, with no static key.
+- **`/bootstrap`** — what must exist before a root module run can start: the state bucket, the GitHub OIDC provider, the `terraform` (apply) and `terraform-plan` roles, the Tailscale federated identities, the `plan` and `production` GitHub environments whose variables name them, and the environments `bendrucker/claude`'s workflows run in. Runs locally under `aws sso login` with state committed to git, so it holds no secrets. Providers: AWS, `tailscale`, `github`.
 
 Dependabot manages weekly provider version bumps for both roots and GitHub Actions.
 
@@ -37,7 +37,7 @@ Both run at the repository root without recursion, so neither covers `bootstrap/
 
 `infrastructure.yml` plans every PR in the `plan` environment under the read-only `terraform-plan` role, applies on push to `main` in the `production` environment, and runs a daily drift plan that opens or closes a `drift` issue. Plans skip the state lock. A Dependabot PR whose plan has changes fails its plan check, so `dependabot-auto-merge.yml` merges only bumps with a clean plan. Watch runs with `gh api repos/bendrucker/infrastructure/actions/runs`.
 
-`CLOUDFLARE_API_TOKEN` is a secret on each environment, and on Dependabot secrets for Dependabot's plans.
+`CLOUDFLARE_API_TOKEN` is a secret on each environment, and on Dependabot secrets for Dependabot's plans. Runs authenticate the `github` provider with the workflow's own token, so the root module only reads GitHub. `terraform-run.yml` is reusable: app repos call it with their own `plan-environment` and `apply-environment`.
 
 ## Conventions
 

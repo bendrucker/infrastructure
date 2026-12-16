@@ -2,9 +2,11 @@
 # bendrucker/claude run can hold real AWS credentials with no path to the
 # management account's archives, Identity Center, or the roles in
 # bootstrap/. This file is the control plane for that account: it creates
-# the account and lays down the OIDC provider and role the bendrucker-claude
-# workspace runs as. The resources inside the account belong to that repo's
-# own terraform root.
+# the account and the roles and state bucket bendrucker/claude's terraform
+# root runs with. The GitHub environments that hand those roles to its
+# workflows live in bootstrap/claude.tf, since writing another repository's
+# environments takes an admin token that no workflow holds. The resources
+# inside the account belong to that repo's own terraform root.
 
 # The organization predates Terraform, created when Identity Center was
 # enabled. Adopting it makes account creation a resource reference instead
@@ -64,38 +66,30 @@ resource "aws_s3_account_public_access_block" "agents" {
   restrict_public_buckets = true
 }
 
-# Mirrors bootstrap/terraform-cloud.tf: the same identity provider, laid
-# down inside the agents account so the workspace role can live there.
-resource "aws_iam_openid_connect_provider" "agents_terraform" {
-  provider = aws.agents
-
-  url            = "https://app.terraform.io"
-  client_id_list = ["aws.workload.identity"]
-}
-
 data "aws_iam_policy_document" "agents_terraform_trust" {
+  for_each = local.claude_terraform_environments
+
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.agents_terraform.arn]
+      identifiers = [aws_iam_openid_connect_provider.agents_github_actions.arn]
     }
 
     condition {
       test     = "StringEquals"
-      variable = "app.terraform.io:aud"
-      values   = ["aws.workload.identity"]
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
     }
 
-    # The audience alone is identical for every HCP Terraform organization,
-    # so the subject pins the organization and workspace. The project
-    # segment carries no security weight. This trust goes away when the
-    # claude root moves to GitHub Actions like this one did.
+    # bendrucker/claude is public, so each role trusts one deployment
+    # environment rather than the repository. GitHub withholds tokens from
+    # fork pull requests, and only main can deploy to the apply environment.
     condition {
-      test     = "StringLike"
-      variable = "app.terraform.io:sub"
-      values   = ["organization:bendrucker:project:*:workspace:claude:run_phase:*"]
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${data.github_repository.claude.full_name}:environment:${each.value}"]
     }
   }
 }
@@ -105,10 +99,10 @@ resource "aws_iam_role" "agents_terraform" {
 
   name               = "terraform"
   path               = "/managed/"
-  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust.json
+  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust["apply"].json
 }
 
-# The workspace manages S3 buckets under one name prefix and nothing else:
+# The claude root manages S3 buckets under one name prefix and nothing else:
 # no IAM, no account-wide S3. Widening this is an edit to this file in this
 # repo, never something a bendrucker/claude run can do to itself.
 data "aws_iam_policy_document" "agents_terraform" {
@@ -121,6 +115,18 @@ data "aws_iam_policy_document" "agents_terraform" {
       "arn:aws:s3:::ben-drucker-agents-*/*",
     ]
   }
+
+  statement {
+    sid       = "StateBucket"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.agents_terraform_state.arn]
+  }
+
+  statement {
+    sid       = "StateObjects"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.agents_terraform_state.arn}/claude/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "agents_terraform" {
@@ -129,6 +135,98 @@ resource "aws_iam_role_policy" "agents_terraform" {
   name   = "terraform"
   role   = aws_iam_role.agents_terraform.name
   policy = data.aws_iam_policy_document.agents_terraform.json
+}
+
+locals {
+  claude_terraform_environments = {
+    plan  = "terraform-plan"
+    apply = "terraform"
+  }
+}
+
+# Plans pull requests and checks for drift in the claude root.
+resource "aws_iam_role" "agents_terraform_plan" {
+  provider = aws.agents
+
+  name               = "terraform-plan"
+  path               = "/managed/"
+  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust["plan"].json
+}
+
+resource "aws_iam_role_policy_attachment" "agents_terraform_plan_read_only" {
+  provider = aws.agents
+
+  role       = aws_iam_role.agents_terraform_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+# ReadOnlyAccess reads every object in the account, the eval corpus and
+# session transcripts included. A plan reads its state and nothing else.
+data "aws_iam_policy_document" "agents_terraform_plan" {
+  statement {
+    sid           = "DenyObjectsOutsideState"
+    effect        = "Deny"
+    actions       = ["s3:GetObject", "s3:GetObjectVersion"]
+    not_resources = ["${aws_s3_bucket.agents_terraform_state.arn}/claude/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "agents_terraform_plan" {
+  provider = aws.agents
+
+  name   = "terraform-plan"
+  role   = aws_iam_role.agents_terraform_plan.name
+  policy = data.aws_iam_policy_document.agents_terraform_plan.json
+}
+
+# The claude root's state. The name sits outside the ben-drucker-agents-
+# prefix on purpose: the claude root and the actions-sandbox runner both hold
+# s3:* there, and neither should be able to rewrite this state or the bucket.
+resource "aws_s3_bucket" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = "ben-drucker-terraform-state-agents"
+}
+
+resource "aws_s3_bucket_versioning" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = aws_s3_bucket.agents_terraform_state.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+data "aws_iam_policy_document" "agents_terraform_state" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = [
+      aws_s3_bucket.agents_terraform_state.arn,
+      "${aws_s3_bucket.agents_terraform_state.arn}/*",
+    ]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = aws_s3_bucket.agents_terraform_state.id
+  policy = data.aws_iam_policy_document.agents_terraform_state.json
 }
 
 data "github_repository" "claude" {
@@ -240,10 +338,9 @@ resource "aws_budgets_budget" "agents_s3" {
 
 # Jobs on the bendrucker/actions-sandbox runner take AWS credentials by GitHub
 # OIDC. bendrucker/claude is public, so the trust names a deployment
-# environment rather than the repository. The claude repo's own terraform root
-# creates that environment and admits only main to it, so a workflow from a
-# fork pull request never gets a token this role accepts. The role stays here
-# because the claude workspace can create no IAM.
+# environment rather than the repository. The environment admits only
+# main, so a workflow from a fork pull request never gets a token this role
+# accepts. bootstrap/claude.tf manages the environment.
 locals {
   claude_actions_sandbox_environment = "actions-sandbox"
 }
