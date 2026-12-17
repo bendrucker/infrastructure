@@ -167,3 +167,17 @@ module "bendrucker_me_root" {
   state_bucket                = "ben-drucker-terraform-state"
   cloudflare_api_token        = cloudflare_account_token.bendrucker_me_terraform.value
 }
+
+# Pull requests deploy previews, so every ref in the repository deploys. A fork's
+# pull request gets no OIDC token and cannot assume the role.
+module "bendrucker_me_ci" {
+  source = "./modules/app-ci"
+
+  name                        = "bendrucker-me"
+  subjects                    = ["repo:${data.github_repository.bendrucker_me.full_name}:*"]
+  github_actions_provider_arn = local.github_actions_provider_arn
+
+  values = {
+    CLOUDFLARE_API_TOKEN = cloudflare_account_token.bendrucker_me_ci.value
+  }
+}

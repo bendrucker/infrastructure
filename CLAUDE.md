@@ -27,6 +27,7 @@ Dependabot manages weekly provider version bumps for both roots and GitHub Actio
 
 - `modules/archive` — S3 bucket with a lifecycle rule that transitions objects under the `Archive/` prefix to Glacier after 1 day. Parameterized by `name`.
 - `modules/app-root` — what an app repo's `terraform/` root runs as: `<name>-terraform-plan` and `<name>-terraform` roles trusting that repo's `terraform-plan` and `terraform` environments, state under `<name>/` in the state bucket, and its Cloudflare token in the Secrets Manager secret `terraform/<name>/cloudflare-api-token`. `bootstrap/apps.tf` creates the environments.
+- `modules/app-ci` — what an app repo's CI deploys with: a `<name>-ci` role trusting the OIDC subjects given, and one JSON Secrets Manager secret `terraform/<name>/ci` of the credentials its workflows read.
 
 ## CI
 
