@@ -153,3 +153,17 @@ resource "cloudflare_account_token" "bendrucker_me_terraform" {
     }
   }
 }
+
+data "github_repository" "bendrucker_me" {
+  name = "bendrucker.me"
+}
+
+module "bendrucker_me_root" {
+  source = "./modules/app-root"
+
+  name                        = "bendrucker-me"
+  repository                  = data.github_repository.bendrucker_me.full_name
+  github_actions_provider_arn = local.github_actions_provider_arn
+  state_bucket                = "ben-drucker-terraform-state"
+  cloudflare_api_token        = cloudflare_account_token.bendrucker_me_terraform.value
+}
