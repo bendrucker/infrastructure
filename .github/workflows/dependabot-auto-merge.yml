@@ -5,7 +5,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  statuses: read
+  checks: read
 
 jobs:
   auto-merge:
@@ -13,26 +13,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Wait for the Terraform Cloud plan
+      # terraform-run.yml fails a Dependabot plan that has changes, so a
+      # passing check means the bump leaves infrastructure untouched.
+      - name: Wait for the plan
         id: plan
         uses: actions/github-script@v9
         with:
           script: |
-            const checkName = 'Terraform Cloud/bendrucker/infrastructure'
+            const checkName = 'plan / terraform'
             const timeoutMs = 20 * 60 * 1000
             const intervalMs = 30 * 1000
             const deadline = Date.now() + timeoutMs
-            const sha = context.payload.pull_request.head.sha
+            const ref = context.payload.pull_request.head.sha
 
-            let plan
+            let run
             while (true) {
-              const { data } = await github.rest.repos.getCombinedStatusForRef({
+              const { data } = await github.rest.checks.listForRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                ref: sha,
+                ref,
+                check_name: checkName,
               })
-              plan = data.statuses.find((status) => status.context === checkName)
-              if (plan && plan.state !== 'pending') break
+              run = data.check_runs[0]
+              if (run && run.status === 'completed') break
               if (Date.now() > deadline) {
                 core.warning(`Timed out waiting for "${checkName}" to finish; leaving the PR for manual review.`)
                 core.setOutput('clean', 'false')
@@ -41,10 +44,8 @@ jobs:
               await new Promise((resolve) => setTimeout(resolve, intervalMs))
             }
 
-            const clean = plan.state === 'success'
-              && plan.description.trim() === 'Terraform plan has no changes'
-            core.info(`Plan finished: state="${plan.state}" description="${plan.description}"`)
-            core.setOutput('clean', clean ? 'true' : 'false')
+            core.info(`Plan finished: conclusion="${run.conclusion}"`)
+            core.setOutput('clean', run.conclusion === 'success' ? 'true' : 'false')
 
       - name: Enable auto-merge for a clean plan
         if: steps.plan.outputs.clean == 'true'

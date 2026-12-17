@@ -171,34 +171,6 @@ resource "cloudflare_account_token" "hub_r2_lake" {
   }]
 }
 
-# S3 reads the token id as the access key id and the SHA-256 of the token value
-# as the secret access key. The raw token value is not the secret.
-#
-# These four reach the worker as runtime secrets, pushed with `wrangler secret
-# put`, so they stay outputs.
-
-output "activity_hub_r2_raw_access_key_id" {
-  description = "S3 access key id for reading activity-hub-raw"
-  value       = cloudflare_account_token.hub_r2_raw.id
-}
-
-output "activity_hub_r2_raw_secret_access_key" {
-  description = "S3 secret access key for reading activity-hub-raw"
-  value       = sha256(cloudflare_account_token.hub_r2_raw.value)
-  sensitive   = true
-}
-
-output "activity_hub_r2_lake_access_key_id" {
-  description = "S3 access key id for writing activity-hub-lake"
-  value       = cloudflare_account_token.hub_r2_lake.id
-}
-
-output "activity_hub_r2_lake_secret_access_key" {
-  description = "S3 secret access key for writing activity-hub-lake"
-  value       = sha256(cloudflare_account_token.hub_r2_lake.value)
-  sensitive   = true
-}
-
 # Wrangler's own OAuth login expires within a day and cannot be refreshed
 # non-interactively, which stalls any unattended work against the worker. This
 # token replaces that login, and rotating it is an apply rather than a browser
@@ -247,19 +219,9 @@ removed {
   }
 }
 
-# A GitHub secret is write-only, and the hub's readme documents this token as
-# what wrangler runs under from a laptop as well. The output is the only way to
-# read the value back for that.
-output "activity_hub_cloudflare_api_token" {
-  description = "CLOUDFLARE_API_TOKEN for wrangler against activity-hub"
-  value       = cloudflare_account_token.hub_automation.value
-  sensitive   = true
-}
-
 # The hub repo manages the resources the removed blocks above drop, from an
-# `terraform/` root. Everything below is what that root needs to run: a workspace
-# pointed at the repo, and a Cloudflare token narrow enough that the repo can be
-# trusted with a plan. API Tokens Write is not on it, so the hub repo cannot
+# `terraform/` root. Below is the Cloudflare token that root runs as, narrow
+# enough that the repo can be trusted with a plan. API Tokens Write is not on it, so the hub repo cannot
 # widen its own grant and the three tokens above stay minted here.
 
 locals {
@@ -347,19 +309,47 @@ resource "cloudflare_account_token" "activity_hub_terraform" {
   }
 }
 
-module "activity_hub_workspace" {
-  source = "./modules/app-workspace"
-
-  name                       = "activity-hub"
-  organization               = "bendrucker"
-  repository                 = "bendrucker/activity-hub"
-  github_app_installation_id = var.github_app_installation_id
+data "github_repository" "activity_hub" {
+  name = "activity-hub"
 }
 
-removed {
-  from = tfe_variable.activity_hub_cloudflare_api_token
+data "github_user" "activity_hub_owner" {
+  username = split("/", data.github_repository.activity_hub.full_name)[0]
+}
 
-  lifecycle {
-    destroy = false
+# activity-hub sends immutable OIDC subjects, which name the owner and the
+# repository with their numeric ids so a rename can't take over its trust.
+locals {
+  activity_hub_oidc_subject_prefix = "repo:${data.github_user.activity_hub_owner.login}@${data.github_user.activity_hub_owner.id}/${data.github_repository.activity_hub.name}@${data.github_repository.activity_hub.repo_id}"
+}
+
+module "activity_hub_root" {
+  source = "./modules/app-root"
+
+  name                        = "activity-hub"
+  repository                  = data.github_repository.activity_hub.full_name
+  oidc_subject_prefix         = local.activity_hub_oidc_subject_prefix
+  github_actions_provider_arn = local.github_actions_provider_arn
+  state_bucket                = "ben-drucker-terraform-state"
+  cloudflare_api_token        = cloudflare_account_token.activity_hub_terraform.value
+}
+
+# activity-hub's deploy reads these, and its worker gets the R2 keys as secrets
+# on each deploy. S3 reads an R2 token's id as the access key id and the SHA-256
+# of its value as the secret access key. The token itself also serves wrangler
+# from a laptop, read with the Administrator profile.
+module "activity_hub_ci" {
+  source = "./modules/app-ci"
+
+  name                        = "activity-hub"
+  subjects                    = ["${local.activity_hub_oidc_subject_prefix}:ref:refs/heads/main"]
+  github_actions_provider_arn = local.github_actions_provider_arn
+
+  values = {
+    CLOUDFLARE_API_TOKEN      = cloudflare_account_token.hub_automation.value
+    R2_RAW_ACCESS_KEY_ID      = cloudflare_account_token.hub_r2_raw.id
+    R2_RAW_SECRET_ACCESS_KEY  = sha256(cloudflare_account_token.hub_r2_raw.value)
+    R2_LAKE_ACCESS_KEY_ID     = cloudflare_account_token.hub_r2_lake.id
+    R2_LAKE_SECRET_ACCESS_KEY = sha256(cloudflare_account_token.hub_r2_lake.value)
   }
 }

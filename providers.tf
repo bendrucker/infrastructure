@@ -31,22 +31,16 @@ provider "aws" {
 }
 
 # Authenticates by workload identity federation, configured in
-# bootstrap/tailscale.tf. The tailnet is named explicitly so a wrong client ID
+# bootstrap/tailscale.tf. The workflow requests the GitHub OIDC token. The tailnet is named explicitly so a wrong client ID
 # fails instead of rewriting a different tailnet's policy file.
 provider "tailscale" {
   tailnet = "tailaa2f5e.ts.net"
 
-  identity_token_environment_variable_name = "TFC_WORKLOAD_IDENTITY_TOKEN_TAILSCALE"
+  identity_token_environment_variable_name = "TAILSCALE_IDENTITY_TOKEN"
 }
 
-# Both of the providers below read their credential from an environment variable
-# set as a sensitive variable on this workspace: TFE_TOKEN for tfe, GITHUB_TOKEN
-# for github. Neither value can live in this repository.
-
-# The organization is named on each resource rather than here, so a workspace
-# this root creates cannot land in a different organization by inheriting one.
-provider "tfe" {}
-
+# Runs read through the workflow's own GITHUB_TOKEN. Every github resource here
+# is a data source on a public repository.
 provider "github" {
   owner = "bendrucker"
 }

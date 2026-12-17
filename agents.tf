@@ -2,9 +2,11 @@
 # bendrucker/claude run can hold real AWS credentials with no path to the
 # management account's archives, Identity Center, or the roles in
 # bootstrap/. This file is the control plane for that account: it creates
-# the account, lays down the OIDC provider and role the bendrucker-claude
-# workspace runs as, and wires the workspace itself. The resources inside
-# the account belong to that repo's own terraform root.
+# the account and the roles and state bucket bendrucker/claude's terraform
+# root runs with. The GitHub environments that hand those roles to its
+# workflows live in bootstrap/claude.tf, since writing another repository's
+# environments takes an admin token that no workflow holds. The resources
+# inside the account belong to that repo's own terraform root.
 
 # The organization predates Terraform, created when Identity Center was
 # enabled. Adopting it makes account creation a resource reference instead
@@ -64,39 +66,30 @@ resource "aws_s3_account_public_access_block" "agents" {
   restrict_public_buckets = true
 }
 
-# Mirrors bootstrap/terraform-cloud.tf: the same identity provider, laid
-# down inside the agents account so the workspace role can live there.
-resource "aws_iam_openid_connect_provider" "agents_terraform" {
-  provider = aws.agents
-
-  url            = "https://app.terraform.io"
-  client_id_list = ["aws.workload.identity"]
-}
-
 data "aws_iam_policy_document" "agents_terraform_trust" {
+  for_each = local.claude_terraform_environments
+
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.agents_terraform.arn]
+      identifiers = [aws_iam_openid_connect_provider.agents_github_actions.arn]
     }
 
     condition {
       test     = "StringEquals"
-      variable = "app.terraform.io:aud"
-      values   = ["aws.workload.identity"]
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
     }
 
-    # Same shape as bootstrap: the audience alone is identical for every
-    # HCP Terraform organization, so the subject pins the organization and
-    # workspace. The project segment carries no security weight, and the
-    # workspace name comes from the module so a rename cannot silently
-    # break the credential exchange.
+    # bendrucker/claude is public, so each role trusts one deployment
+    # environment rather than the repository. GitHub withholds tokens from
+    # fork pull requests, and only main can deploy to the apply environment.
     condition {
-      test     = "StringLike"
-      variable = "app.terraform.io:sub"
-      values   = ["organization:bendrucker:project:*:workspace:${module.bendrucker_claude_workspace.name}:run_phase:*"]
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${data.github_repository.claude.full_name}:environment:${each.value}"]
     }
   }
 }
@@ -106,10 +99,10 @@ resource "aws_iam_role" "agents_terraform" {
 
   name               = "terraform"
   path               = "/managed/"
-  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust.json
+  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust["apply"].json
 }
 
-# The workspace manages S3 buckets under one name prefix and nothing else:
+# The claude root manages S3 buckets under one name prefix and nothing else:
 # no IAM, no account-wide S3. Widening this is an edit to this file in this
 # repo, never something a bendrucker/claude run can do to itself.
 data "aws_iam_policy_document" "agents_terraform" {
@@ -122,6 +115,18 @@ data "aws_iam_policy_document" "agents_terraform" {
       "arn:aws:s3:::ben-drucker-agents-*/*",
     ]
   }
+
+  statement {
+    sid       = "StateBucket"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.agents_terraform_state.arn]
+  }
+
+  statement {
+    sid       = "StateObjects"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.agents_terraform_state.arn}/claude/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "agents_terraform" {
@@ -132,38 +137,286 @@ resource "aws_iam_role_policy" "agents_terraform" {
   policy = data.aws_iam_policy_document.agents_terraform.json
 }
 
-module "bendrucker_claude_workspace" {
-  source = "./modules/app-workspace"
-
-  # Named after the repo, like the infrastructure workspace. The OIDC trust
-  # above follows the rename through the module's name output.
-  name                       = "claude"
-  organization               = "bendrucker"
-  repository                 = "bendrucker/claude"
-  github_app_installation_id = var.github_app_installation_id
+locals {
+  claude_terraform_environments = {
+    plan  = "terraform-plan"
+    apply = "terraform"
+  }
 }
 
-# The dynamic-credential pair, mirroring bootstrap/variables.tf. No secret
-# changes hands: each run exchanges its workload identity token for
-# credentials scoped by the role above. There is no GitHub Actions role to
-# go with it, deliberately: a CI credential reachable from fork pull
-# requests is the leak this account exists to rule out.
-resource "tfe_variable" "bendrucker_claude_aws_provider_auth" {
-  workspace_id = module.bendrucker_claude_workspace.id
+# Plans pull requests and checks for drift in the claude root.
+resource "aws_iam_role" "agents_terraform_plan" {
+  provider = aws.agents
 
-  category = "env"
-  key      = "TFC_AWS_PROVIDER_AUTH"
-  value    = "true"
-
-  description = "Makes runs exchange their workload identity token for AWS credentials."
+  name               = "terraform-plan"
+  path               = "/managed/"
+  assume_role_policy = data.aws_iam_policy_document.agents_terraform_trust["plan"].json
 }
 
-resource "tfe_variable" "bendrucker_claude_aws_run_role_arn" {
-  workspace_id = module.bendrucker_claude_workspace.id
+resource "aws_iam_role_policy_attachment" "agents_terraform_plan_read_only" {
+  provider = aws.agents
 
-  category = "env"
-  key      = "TFC_AWS_RUN_ROLE_ARN"
-  value    = aws_iam_role.agents_terraform.arn
+  role       = aws_iam_role.agents_terraform_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
 
-  description = "Role in the agents account that runs assume by OIDC. Minted in bendrucker/infrastructure."
+# ReadOnlyAccess reads every object in the account, the eval corpus and
+# session transcripts included. A plan reads its state and nothing else.
+data "aws_iam_policy_document" "agents_terraform_plan" {
+  statement {
+    sid           = "DenyObjectsOutsideState"
+    effect        = "Deny"
+    actions       = ["s3:GetObject", "s3:GetObjectVersion"]
+    not_resources = ["${aws_s3_bucket.agents_terraform_state.arn}/claude/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "agents_terraform_plan" {
+  provider = aws.agents
+
+  name   = "terraform-plan"
+  role   = aws_iam_role.agents_terraform_plan.name
+  policy = data.aws_iam_policy_document.agents_terraform_plan.json
+}
+
+# The claude root's state. The name sits outside the ben-drucker-agents-
+# prefix on purpose: the claude root and the actions-sandbox runner both hold
+# s3:* there, and neither should be able to rewrite this state or the bucket.
+resource "aws_s3_bucket" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = "ben-drucker-terraform-state-agents"
+}
+
+resource "aws_s3_bucket_versioning" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = aws_s3_bucket.agents_terraform_state.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+data "aws_iam_policy_document" "agents_terraform_state" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = [
+      aws_s3_bucket.agents_terraform_state.arn,
+      "${aws_s3_bucket.agents_terraform_state.arn}/*",
+    ]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "agents_terraform_state" {
+  provider = aws.agents
+
+  bucket = aws_s3_bucket.agents_terraform_state.id
+  policy = data.aws_iam_policy_document.agents_terraform_state.json
+}
+
+data "github_repository" "claude" {
+  name = "claude"
+}
+
+# Claude Code cloud sessions sign S3 requests with an AWS SigV4 network
+# secret, which takes only a static key pair, so this is a user, not a role.
+locals {
+  agents_eval_corpus_arn = "arn:aws:s3:::ben-drucker-agents-eval-corpus"
+}
+
+resource "aws_iam_user" "agents_cloud_sessions" {
+  provider = aws.agents
+
+  name = "claude-cloud-sessions"
+  path = "/managed/"
+}
+
+data "aws_iam_policy_document" "agents_cloud_sessions" {
+  statement {
+    sid       = "ListEvalCorpus"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [local.agents_eval_corpus_arn]
+  }
+
+  statement {
+    sid       = "ReadWriteEvalCorpus"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${local.agents_eval_corpus_arn}/*"]
+  }
+
+  statement {
+    sid       = "DeleteEvalCorpusTmp"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${local.agents_eval_corpus_arn}/tmp/*"]
+  }
+}
+
+resource "aws_iam_user_policy" "agents_cloud_sessions" {
+  provider = aws.agents
+
+  name   = "eval-corpus"
+  user   = aws_iam_user.agents_cloud_sessions.name
+  policy = data.aws_iam_policy_document.agents_cloud_sessions.json
+}
+
+resource "aws_iam_access_key" "agents_cloud_sessions" {
+  provider = aws.agents
+
+  user = aws_iam_user.agents_cloud_sessions.name
+}
+
+output "agents_cloud_sessions_access_key_id" {
+  description = "Access key id for the Claude Code cloud environment's AWS SigV4 network secret"
+  value       = aws_iam_access_key.agents_cloud_sessions.id
+}
+
+output "agents_cloud_sessions_secret_access_key" {
+  description = "Secret access key for the Claude Code cloud environment's AWS SigV4 network secret"
+  value       = aws_iam_access_key.agents_cloud_sessions.secret
+  sensitive   = true
+}
+
+# Cloud sessions read the session lake straight from S3 through the key above,
+# so a runaway query costs GETs and internet egress rather than local CPU. The
+# lake query client refuses a read over its byte budget before it runs; this
+# budget catches whatever gets past that, hours late, since AWS refreshes
+# budget data only a few times a day. A month of normal use costs well under
+# a dollar.
+resource "aws_budgets_budget" "agents_s3" {
+  provider = aws.agents
+
+  name         = "agents-s3-monthly"
+  budget_type  = "COST"
+  limit_amount = "10"
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "Service"
+    values = ["Amazon Simple Storage Service"]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 20
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = ["bvdrucker@gmail.com"]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = ["bvdrucker@gmail.com"]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = ["bvdrucker@gmail.com"]
+  }
+}
+
+# Jobs on the bendrucker/actions-sandbox runner take AWS credentials by GitHub
+# OIDC. bendrucker/claude is public, so the trust names a deployment
+# environment rather than the repository. The environment admits only
+# main, so a workflow from a fork pull request never gets a token this role
+# accepts. bootstrap/claude.tf manages the environment.
+locals {
+  claude_actions_sandbox_environment = "actions-sandbox"
+}
+
+resource "aws_iam_openid_connect_provider" "agents_github_actions" {
+  provider = aws.agents
+
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+data "aws_iam_policy_document" "agents_actions_sandbox_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.agents_github_actions.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${data.github_repository.claude.full_name}:environment:${local.claude_actions_sandbox_environment}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "agents_actions_sandbox" {
+  provider = aws.agents
+
+  name               = "actions-sandbox"
+  path               = "/managed/"
+  assume_role_policy = data.aws_iam_policy_document.agents_actions_sandbox_trust.json
+}
+
+# Read and write on every bucket in the account, so the runner can take
+# varied jobs, and no other service. Every bucket here carries the
+# ben-drucker-agents- prefix, since the workspace role can create no other.
+# Delete is included for jobs that expire their own data, like DuckLake
+# cleanup and compaction.
+data "aws_iam_policy_document" "agents_actions_sandbox" {
+  statement {
+    sid       = "ListBuckets"
+    actions   = ["s3:ListAllMyBuckets"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "AgentBuckets"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = ["arn:aws:s3:::ben-drucker-agents-*"]
+  }
+
+  statement {
+    sid = "AgentObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:AbortMultipartUpload",
+    ]
+    resources = ["arn:aws:s3:::ben-drucker-agents-*/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "agents_actions_sandbox" {
+  provider = aws.agents
+
+  name   = "s3"
+  role   = aws_iam_role.agents_actions_sandbox.name
+  policy = data.aws_iam_policy_document.agents_actions_sandbox.json
 }

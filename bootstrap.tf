@@ -1,8 +1,8 @@
 # Local runs of the bootstrap root authenticate to Tailscale as this identity, by
 # exchanging a token AWS signs for the Identity Center session. It lives here
 # because bootstrap's provider can't create the identity it authenticates as,
-# while this workspace's identity already holds every scope and tag it needs.
-# Bootstrap reads the outputs below through an ephemeral tfe_outputs.
+# while this root's identity already holds every scope and tag it needs.
+# Bootstrap reads the secret below through an ephemeral resource.
 resource "aws_iam_outbound_web_identity_federation" "management" {}
 
 import {
@@ -28,10 +28,15 @@ resource "tailscale_federated_identity" "bootstrap" {
   subject     = one(data.aws_iam_roles.administrator.arns)
 }
 
-output "tailscale_bootstrap_client_id" {
-  value = tailscale_federated_identity.bootstrap.id
+resource "aws_secretsmanager_secret" "tailscale_bootstrap" {
+  name        = "terraform/bootstrap/tailscale"
+  description = "Client ID and audience bootstrap's tailscale provider exchanges an AWS-signed token with"
 }
 
-output "tailscale_bootstrap_audience" {
-  value = tailscale_federated_identity.bootstrap.audience
+resource "aws_secretsmanager_secret_version" "tailscale_bootstrap" {
+  secret_id = aws_secretsmanager_secret.tailscale_bootstrap.id
+  secret_string = jsonencode({
+    client_id = tailscale_federated_identity.bootstrap.id
+    audience  = tailscale_federated_identity.bootstrap.audience
+  })
 }

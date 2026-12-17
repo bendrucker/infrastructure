@@ -1,9 +1,13 @@
 # Replaces the static access key that bendrucker/terraform-aws-ec2-pricing has held
 # as repo secrets since 2020. GitHub mints a token per workflow run and AWS trades
 # it for short-lived credentials, so the repo stores nothing.
-resource "aws_iam_openid_connect_provider" "github_actions" {
-  url            = "https://token.actions.githubusercontent.com"
-  client_id_list = ["sts.amazonaws.com"]
+#
+# bootstrap/runs.tf owns the identity provider, since this root's own runs
+# authenticate through it.
+data "aws_caller_identity" "current" {}
+
+locals {
+  github_actions_provider_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
 }
 
 data "aws_iam_policy_document" "ec2_pricing_trust" {
@@ -12,7 +16,7 @@ data "aws_iam_policy_document" "ec2_pricing_trust" {
 
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github_actions.arn]
+      identifiers = [local.github_actions_provider_arn]
     }
 
     condition {
