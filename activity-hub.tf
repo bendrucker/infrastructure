@@ -313,11 +313,22 @@ data "github_repository" "activity_hub" {
   name = "activity-hub"
 }
 
+data "github_user" "activity_hub_owner" {
+  username = split("/", data.github_repository.activity_hub.full_name)[0]
+}
+
+# activity-hub sends immutable OIDC subjects, which name the owner and the
+# repository with their numeric ids so a rename can't take over its trust.
+locals {
+  activity_hub_oidc_subject_prefix = "repo:${data.github_user.activity_hub_owner.login}@${data.github_user.activity_hub_owner.id}/${data.github_repository.activity_hub.name}@${data.github_repository.activity_hub.repo_id}"
+}
+
 module "activity_hub_root" {
   source = "./modules/app-root"
 
   name                        = "activity-hub"
   repository                  = data.github_repository.activity_hub.full_name
+  oidc_subject_prefix         = local.activity_hub_oidc_subject_prefix
   github_actions_provider_arn = local.github_actions_provider_arn
   state_bucket                = "ben-drucker-terraform-state"
   cloudflare_api_token        = cloudflare_account_token.activity_hub_terraform.value
@@ -331,7 +342,7 @@ module "activity_hub_ci" {
   source = "./modules/app-ci"
 
   name                        = "activity-hub"
-  subjects                    = ["repo:${data.github_repository.activity_hub.full_name}:ref:refs/heads/main"]
+  subjects                    = ["${local.activity_hub_oidc_subject_prefix}:ref:refs/heads/main"]
   github_actions_provider_arn = local.github_actions_provider_arn
 
   values = {
