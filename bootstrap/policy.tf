@@ -186,6 +186,20 @@ data "aws_iam_policy_document" "terraform" {
     resources = ["arn:aws:secretsmanager:us-east-1:${local.account_id}:secret:terraform/*"]
   }
 
+  # The account-level switch behind the token bootstrap exchanges with Tailscale
+  # (the root module's bootstrap.tf). Disable is withheld so a run can't cut off
+  # bootstrap's Tailscale access.
+  statement {
+    sid = "OutboundWebIdentityFederation"
+
+    actions = [
+      "iam:EnableOutboundWebIdentityFederation",
+      "iam:GetOutboundWebIdentityFederationInfo",
+    ]
+
+    resources = ["*"]
+  }
+
   statement {
     sid       = "ListSecrets"
     actions   = ["secretsmanager:ListSecrets"]

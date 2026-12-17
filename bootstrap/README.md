@@ -16,7 +16,7 @@ AWS comes from IAM Identity Center, via `aws sso login`. The default profile is 
 
 GitHub comes from the `gh` CLI's token, which needs admin on the repository to manage environments.
 
-Tailscale comes from an API access token generated under Settings → Keys in the admin console, with a one-day expiry, exported as `TAILSCALE_API_KEY`.
+Tailscale comes from AWS. The root module enables outbound identity federation in the management account and creates `tailscale_federated_identity.bootstrap`, trusting tokens STS signs for the Identity Center `AdministratorAccess` role. Each run reads that identity's client ID and audience from the Secrets Manager secret `terraform/bootstrap/tailscale`, which the root module writes, through an ephemeral `aws_secretsmanager_secret_version`. An ephemeral `aws_sts_web_identity_token` mints the token the `tailscale` provider exchanges. None of it reaches state.
 
 ## Commands
 
@@ -24,7 +24,6 @@ Tailscale comes from an API access token generated under Settings → Keys in th
 aws sso login
 export AWS_PROFILE=Administrator
 export GITHUB_TOKEN=$(gh auth token)
-export TAILSCALE_API_KEY=...
 terraform -chdir=bootstrap init
 terraform -chdir=bootstrap plan
 terraform -chdir=bootstrap apply
@@ -45,3 +44,7 @@ terraform -chdir=bootstrap import \
   'github_repository_environment_deployment_policy.claude_main["actions-sandbox"]' \
   "claude:actions-sandbox:$id"
 ```
+
+## Tailscale Identity
+
+The root module owns the identity because this root's provider authenticates as it. If it is lost, a root run recreates it and the secret. The root module's own identity lives here, so recovering both at once needs an API access token from the admin console, exported as `TAILSCALE_API_KEY` with the `tailscale` provider's `oauth_client_id` and `identity_token` removed for that run.
