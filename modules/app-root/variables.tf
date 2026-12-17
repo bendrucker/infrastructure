@@ -23,3 +23,9 @@ variable "cloudflare_api_token" {
   description = "Cloudflare API token the app root runs as"
   sensitive   = true
 }
+
+variable "oidc_subject_prefix" {
+  type        = string
+  default     = null
+  description = "Prefix of the repository's GitHub OIDC sub claim, for a repository that sends immutable subjects (repo:owner@id/name@id). Defaults to repo:<repository>"
+}

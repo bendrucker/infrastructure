@@ -43,7 +43,7 @@ data "aws_iam_policy_document" "trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.repository}:environment:${each.value.environment}"]
+      values   = ["${coalesce(var.oidc_subject_prefix, "repo:${var.repository}")}:environment:${each.value.environment}"]
     }
   }
 }
