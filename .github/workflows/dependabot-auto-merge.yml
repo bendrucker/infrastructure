@@ -1,55 +1,27 @@
 name: Dependabot Auto-Merge
-on:
-  pull_request_target
 
-permissions:
-  contents: write
-  pull-requests: write
-  checks: read
+# GitHub refuses pull_request_target on a public repository by default. On
+# pull_request, a run Dependabot triggers gets the permissions granted below.
+on:
+  pull_request:
+
+permissions: {}
 
 jobs:
+  # Auto-merge waits on the checks the main ruleset requires. One of them is
+  # "plan / terraform", which terraform-run.yml fails for a Dependabot plan
+  # that has changes, so only a bump that leaves infrastructure untouched
+  # merges itself.
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      # terraform-run.yml fails a Dependabot plan that has changes, so a
-      # passing check means the bump leaves infrastructure untouched.
-      - name: Wait for the plan
-        id: plan
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const checkName = 'plan / terraform'
-            const timeoutMs = 20 * 60 * 1000
-            const intervalMs = 30 * 1000
-            const deadline = Date.now() + timeoutMs
-            const ref = context.payload.pull_request.head.sha
-
-            let run
-            while (true) {
-              const { data } = await github.rest.checks.listForRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref,
-                check_name: checkName,
-              })
-              run = data.check_runs[0]
-              if (run && run.status === 'completed') break
-              if (Date.now() > deadline) {
-                core.warning(`Timed out waiting for "${checkName}" to finish; leaving the PR for manual review.`)
-                core.setOutput('clean', 'false')
-                return
-              }
-              await new Promise((resolve) => setTimeout(resolve, intervalMs))
-            }
-
-            core.info(`Plan finished: conclusion="${run.conclusion}"`)
-            core.setOutput('clean', run.conclusion === 'success' ? 'true' : 'false')
-
-      - name: Enable auto-merge for a clean plan
-        if: steps.plan.outputs.clean == 'true'
+      - name: Enable auto-merge
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge "$PR_URL" --squash --auto
