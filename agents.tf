@@ -274,21 +274,43 @@ resource "aws_iam_user_policy" "agents_cloud_sessions" {
   policy = data.aws_iam_policy_document.agents_cloud_sessions.json
 }
 
+# IAM allows two keys per user, so a rotation adds the new key here, the
+# Claude environment's network secret moves to it, and a later change drops
+# the old one. The newest key is the one the secret below holds.
+locals {
+  agents_cloud_sessions_keys    = ["original", "2026-12-18"]
+  agents_cloud_sessions_current = "2026-12-18"
+}
+
 resource "aws_iam_access_key" "agents_cloud_sessions" {
   provider = aws.agents
+  for_each = toset(local.agents_cloud_sessions_keys)
 
   user = aws_iam_user.agents_cloud_sessions.name
 }
 
-output "agents_cloud_sessions_access_key_id" {
-  description = "Access key id for the Claude Code cloud environment's AWS SigV4 network secret"
-  value       = aws_iam_access_key.agents_cloud_sessions.id
+moved {
+  from = aws_iam_access_key.agents_cloud_sessions
+  to   = aws_iam_access_key.agents_cloud_sessions["original"]
 }
 
-output "agents_cloud_sessions_secret_access_key" {
-  description = "Secret access key for the Claude Code cloud environment's AWS SigV4 network secret"
-  value       = aws_iam_access_key.agents_cloud_sessions.secret
-  sensitive   = true
+# Where the current key is read from to paste into the Claude environment's
+# AWS SigV4 network secret, in the agents account's Secrets Manager console.
+resource "aws_secretsmanager_secret" "agents_cloud_sessions" {
+  provider = aws.agents
+
+  name        = "claude/cloud-sessions-key"
+  description = "Access key for the Claude Code cloud environment's AWS SigV4 network secret"
+}
+
+resource "aws_secretsmanager_secret_version" "agents_cloud_sessions" {
+  provider = aws.agents
+
+  secret_id = aws_secretsmanager_secret.agents_cloud_sessions.id
+  secret_string = jsonencode({
+    access_key_id     = aws_iam_access_key.agents_cloud_sessions[local.agents_cloud_sessions_current].id
+    secret_access_key = aws_iam_access_key.agents_cloud_sessions[local.agents_cloud_sessions_current].secret
+  })
 }
 
 # Cloud sessions read the session lake straight from S3 through the key above,
