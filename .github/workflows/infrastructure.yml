@@ -12,7 +12,8 @@ on:
 permissions: {}
 
 jobs:
-  # dependabot-auto-merge.yml waits on this job's check, "plan / terraform".
+  # The main ruleset requires this job's check, "plan / terraform", and a
+  # Dependabot bump's auto-merge waits on it.
   plan:
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/terraform-run.yml
