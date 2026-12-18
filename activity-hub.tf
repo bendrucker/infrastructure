@@ -151,6 +151,10 @@ resource "cloudflare_account_token" "hub_r2_raw" {
       "${local.r2_bucket_resource_prefix}activity-hub-raw" = "*"
     })
   }]
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+  }
 }
 
 resource "cloudflare_account_token" "hub_r2_lake" {
@@ -169,6 +173,10 @@ resource "cloudflare_account_token" "hub_r2_lake" {
       "${local.r2_bucket_resource_prefix}activity-hub-lake" = "*"
     })
   }]
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+  }
 }
 
 # Wrangler's own OAuth login expires within a day and cannot be refreshed
@@ -191,6 +199,8 @@ resource "cloudflare_account_token" "hub_automation" {
   }]
 
   lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+
     precondition {
       # A name that stops matching yields a null id, which Cloudflare rejects
       # with an error naming neither the token nor the group.
@@ -290,6 +300,8 @@ resource "cloudflare_account_token" "activity_hub_terraform" {
   ]
 
   lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+
     precondition {
       # A name that stops matching yields a null id, which Cloudflare rejects
       # with an error naming neither the token nor the group.
