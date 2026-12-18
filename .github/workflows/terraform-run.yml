@@ -63,7 +63,7 @@ jobs:
         with:
           working_directory: ${{ inputs.working-directory }}
 
-      - uses: aws-actions/configure-aws-credentials@v5.1.1
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-east-1
