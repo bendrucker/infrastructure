@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@v5.6.0
+      - uses: jdx/mise-action@v5.6.1
 
       # Every root and module shares the one config at the repository root.
       - run: tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
@@ -31,7 +31,7 @@ jobs:
         with:
           ref: ${{ github.head_ref }}
 
-      - uses: jdx/mise-action@v5.6.0
+      - uses: jdx/mise-action@v5.6.1
 
       - run: terraform fmt -recursive
 
