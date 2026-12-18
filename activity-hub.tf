@@ -1,7 +1,6 @@
 # activity-hub deploys its own hostname, worker route, the Access applications
-# in front of /admin and /auth, and the bearer token behind them. All of it
-# moves to bendrucker/activity-hub, which adopts each object in a `terraform/`
-# root with import blocks. Dropping them from state here leaves the Cloudflare
+# in front of /admin and /auth. All of it moves to bendrucker/activity-hub,
+# which adopts each object in a `terraform/` root with import blocks. Dropping them from state here leaves the Cloudflare
 # objects untouched. The zone stays: it is shared substrate.
 #
 # Order matters. This has to apply before the hub repo's imports land, or two
@@ -72,17 +71,13 @@ removed {
   }
 }
 
-# random_password has no id to import by. The import id is the generated value
-# itself, which lives only in this workspace's state and in the worker's
-# ADMIN_TOKEN secret. Adopting it in the hub repo means passing a live
-# credential through a terminal, and regenerating it rotates the admin bearer
-# token. That decision is open, so the hub repo declares nothing for this yet.
-removed {
-  from = random_password.hub_admin
-
-  lifecycle {
-    destroy = false
-  }
+# The admin bearer token rides in activity-hub's CI secret with the R2 keys.
+# The deploy job uploads every key there as a worker secret, so changing
+# `keepers` rotates ADMIN_TOKEN on the hub's next deploy, with no wrangler step.
+resource "random_password" "hub_admin" {
+  length  = 48
+  special = false
+  keepers = { rotated = "2026-12-18" }
 }
 
 # Cloudflare bindings do not cross into a container, so the activity-hub decode
@@ -363,5 +358,6 @@ module "activity_hub_ci" {
     R2_RAW_SECRET_ACCESS_KEY  = sha256(cloudflare_account_token.hub_r2_raw.value)
     R2_LAKE_ACCESS_KEY_ID     = cloudflare_account_token.hub_r2_lake.id
     R2_LAKE_SECRET_ACCESS_KEY = sha256(cloudflare_account_token.hub_r2_lake.value)
+    ADMIN_TOKEN               = random_password.hub_admin.result
   }
 }
