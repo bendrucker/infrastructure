@@ -1,5 +1,8 @@
 version: 2
 
+# dependabot-auto-merge.yml enables auto-merge on every bump opened here. The
+# plan check holds back one that would change infrastructure.
+
 updates:
   - package-ecosystem: "terraform"
     directories:
