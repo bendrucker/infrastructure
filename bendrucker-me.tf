@@ -66,6 +66,8 @@ resource "cloudflare_account_token" "bendrucker_me_ci" {
   ]
 
   lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+
     precondition {
       # A name that stops matching yields a null id, which Cloudflare rejects
       # with an error naming neither the token nor the group.
@@ -136,6 +138,8 @@ resource "cloudflare_account_token" "bendrucker_me_terraform" {
   }]
 
   lifecycle {
+    replace_triggered_by = [terraform_data.cloudflare_token_rotation]
+
     precondition {
       # A name that stops matching yields a null id, which Cloudflare rejects
       # with an error naming neither the token nor the group.
