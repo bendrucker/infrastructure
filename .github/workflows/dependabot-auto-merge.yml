@@ -40,6 +40,8 @@ jobs:
             urls=$(gh pr list --repo "$GITHUB_REPOSITORY" --author app/dependabot --state open --json url --jq '.[].url')
           fi
 
+          status=0
           for url in $urls; do
-            gh pr merge "$url" --squash --auto
+            gh pr merge "$url" --squash --auto || status=1
           done
+          exit "$status"
