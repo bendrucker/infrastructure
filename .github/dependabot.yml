@@ -20,3 +20,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # One pull request for all of them. The workflow token cannot merge a
+    # bump once main has changed a workflow file that bump's branch also edits.
+    groups:
+      actions:
+        patterns:
+          - "*"
