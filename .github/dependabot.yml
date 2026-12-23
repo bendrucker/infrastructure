@@ -10,16 +10,22 @@ updates:
       - "/bootstrap"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 14
 
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 14
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 14
     # One pull request for all of them. The workflow token cannot merge a
     # bump once main has changed a workflow file that bump's branch also edits.
     groups:
