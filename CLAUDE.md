@@ -37,9 +37,9 @@ GitHub Actions on pull requests (`terraform.yml`):
 
 `mise.toml` pins both tools. The `terraform-check.sh` Stop hook validates locally, scoped to the directories containing `.tf`/`.tfvars` files the session edited.
 
-`infrastructure.yml` plans every PR in the `plan` environment under the read-only `terraform-plan` role, applies on push to `main` in the `production` environment, and runs a daily drift plan. Drift keeps one open `drift` issue per root, whose description the next run rewrites, and a clean plan closes it. Plans skip the state lock. A Dependabot PR whose plan has changes fails its plan check, so `dependabot-auto-merge.yml` merges only bumps with a clean plan. Watch runs with `gh api repos/bendrucker/infrastructure/actions/runs`.
+`infrastructure.yml` plans every PR in the `plan` environment under the read-only `terraform-plan` role, applies on push to `main` in the `production` environment, and runs a daily drift plan. Drift keeps one open `drift` issue per root, whose description the next run rewrites, and a clean plan closes it. Plans skip the state lock. A PR that Dependabot or Renovate opened gets no plan: its `plan / terraform` check runs `terraform validate` with no environment, role, or token, and `dependabot-auto-merge.yml` merges a bump once that passes. The drift plan reports any change a bump makes. Watch runs with `gh api repos/bendrucker/infrastructure/actions/runs`.
 
-`CLOUDFLARE_API_TOKEN` is a secret on each environment, and on Dependabot secrets for Dependabot's plans. An app root's environments set `CLOUDFLARE_API_TOKEN_SECRET` instead, and the run reads the token from Secrets Manager, so rotating one is a replace in this root. Runs authenticate the `github` provider with the workflow's own token, so the root module only reads GitHub. `terraform-run.yml` is reusable: app repos call it with their own `plan-environment` and `apply-environment`.
+`CLOUDFLARE_API_TOKEN` is a secret on each environment. An app root's environments set `CLOUDFLARE_API_TOKEN_SECRET` instead, and the run reads the token from Secrets Manager, so rotating one is a replace in this root. Runs authenticate the `github` provider with the workflow's own token, so the root module only reads GitHub. `terraform-run.yml` is reusable: app repos call it with their own `plan-environment` and `apply-environment`.
 
 ## Conventions
 

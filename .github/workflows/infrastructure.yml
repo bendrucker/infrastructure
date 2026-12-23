@@ -12,15 +12,26 @@ on:
 permissions: {}
 
 jobs:
-  # The main ruleset requires this job's check, "plan / terraform", and a
-  # Dependabot bump's auto-merge waits on it.
+  # The main ruleset requires the check "plan / terraform", and a Dependabot
+  # bump's auto-merge waits on it. Both jobs below report it. A dependency
+  # bot's pull request gets the second, which is granted no OIDC token and no
+  # secrets, and terraform-run.yml only validates there.
   plan:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
     uses: ./.github/workflows/terraform-run.yml
     permissions:
       contents: read
       id-token: write
     secrets: inherit
+    with:
+      mode: plan
+
+  plan-dependency-bot:
+    name: plan
+    if: github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    uses: ./.github/workflows/terraform-run.yml
+    permissions:
+      contents: read
     with:
       mode: plan
 

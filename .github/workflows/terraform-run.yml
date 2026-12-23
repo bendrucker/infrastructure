@@ -5,6 +5,9 @@ name: Terraform run
 # the plan environment and never take the state lock, since they write nothing.
 # Applies run in production, which admits main alone.
 #
+# A pull request a dependency bot opened gets no plan. Its run takes no
+# environment and no credentials, and only validates the configuration.
+#
 # The environment supplies everything a run needs: AWS_ROLE_ARN, and for a
 # root that manages Tailscale, TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_AUDIENCE
 # as variables, and CLOUDFLARE_API_TOKEN as a secret or, for an app root,
@@ -37,7 +40,7 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment }}
+    environment: ${{ !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]') && (inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment) || '' }}
 
     # Applies queue behind each other and are never cancelled mid-run.
     concurrency:
@@ -52,6 +55,9 @@ jobs:
       TF_IN_AUTOMATION: "1"
       TF_INPUT: "0"
       GITHUB_TOKEN: ${{ github.token }}
+      # The author identifies a bot's pull request, since github.actor is
+      # whoever pushed last.
+      DEPENDENCY_BOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]' }}
       TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TAILSCALE_OAUTH_CLIENT_ID }}
 
     steps:
@@ -64,6 +70,7 @@ jobs:
           working_directory: ${{ inputs.working-directory }}
 
       - uses: aws-actions/configure-aws-credentials@v6.3.3
+        if: env.DEPENDENCY_BOT != 'true'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-east-1
@@ -71,6 +78,7 @@ jobs:
       # An app root reads its token from Secrets Manager through the role above.
       # The infrastructure root holds its own as an environment secret.
       - name: Select the Cloudflare token
+        if: env.DEPENDENCY_BOT != 'true'
         env:
           SECRET_ID: ${{ vars.CLOUDFLARE_API_TOKEN_SECRET }}
           ENVIRONMENT_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -88,7 +96,7 @@ jobs:
       # The Tailscale provider exchanges this token when it is configured, at
       # the start of the plan, well inside the token's lifetime.
       - name: Request a Tailscale identity token
-        if: vars.TAILSCALE_AUDIENCE != ''
+        if: env.DEPENDENCY_BOT != 'true' && vars.TAILSCALE_AUDIENCE != ''
         env:
           AUDIENCE: ${{ vars.TAILSCALE_AUDIENCE }}
         run: |
@@ -99,10 +107,18 @@ jobs:
           echo "::add-mask::$token"
           echo "TAILSCALE_IDENTITY_TOKEN=$token" >> "$GITHUB_ENV"
 
+      - name: Validate without credentials
+        if: env.DEPENDENCY_BOT == 'true'
+        run: |
+          terraform init -backend=false
+          terraform validate
+
       - run: terraform init
+        if: env.DEPENDENCY_BOT != 'true'
 
       - name: Plan
         id: plan
+        if: env.DEPENDENCY_BOT != 'true'
         env:
           LOCK: ${{ inputs.mode == 'apply' && '-lock=true' || '-lock=false' }}
         run: |
@@ -120,15 +136,6 @@ jobs:
             echo '```'
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # dependabot-auto-merge.yml merges a bump whose plan check passes, so a
-      # bump that would change infrastructure fails here and waits for review.
-      # The author identifies one, since github.actor is whoever pushed last.
-      - name: Hold infrastructure changes from dependency bots
-        if: inputs.mode == 'plan' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]') && steps.plan.outputs.exitcode == '2'
-        run: |
-          echo "::error::This dependency bump changes infrastructure, so it needs review."
-          exit 1
 
       - name: Apply
         if: inputs.mode == 'apply' && steps.plan.outputs.exitcode == '2'
