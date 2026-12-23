@@ -17,7 +17,7 @@ jobs:
   # bot's pull request gets the second, which is granted no OIDC token and no
   # secrets, and terraform-run.yml only validates there.
   plan:
-    if: github.event_name == 'pull_request' && !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: github.event_name == 'pull_request' && !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'bendrucker')
     uses: ./.github/workflows/terraform-run.yml
     permissions:
       contents: read
@@ -28,7 +28,7 @@ jobs:
 
   plan-dependency-bot:
     name: plan
-    if: github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'bendrucker')
     uses: ./.github/workflows/terraform-run.yml
     permissions:
       contents: read

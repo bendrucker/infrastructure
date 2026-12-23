@@ -40,7 +40,7 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]') && (inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment) || '' }}
+    environment: ${{ !(github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'bendrucker') && (inputs.mode == 'apply' && inputs.apply-environment || inputs.plan-environment) || '' }}
 
     # Applies queue behind each other and are never cancelled mid-run.
     concurrency:
@@ -57,7 +57,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       # The author identifies a bot's pull request, since github.actor is
       # whoever pushed last.
-      DEPENDENCY_BOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]' }}
+      DEPENDENCY_BOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'bendrucker' }}
       TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TAILSCALE_OAUTH_CLIENT_ID }}
 
     steps:
