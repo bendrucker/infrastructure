@@ -172,13 +172,16 @@ module "bendrucker_me_root" {
   cloudflare_api_token        = cloudflare_account_token.bendrucker_me_terraform.value
 }
 
-# Pull requests deploy previews, so every ref in the repository deploys. A fork's
-# pull request gets no OIDC token and cannot assume the role.
+# Pull requests deploy previews, and main deploys production and sweeps old
+# previews. A fork's pull request gets no OIDC token and cannot assume the role.
 module "bendrucker_me_ci" {
   source = "./modules/app-ci"
 
-  name                        = "bendrucker-me"
-  subjects                    = ["repo:${data.github_repository.bendrucker_me.full_name}:*"]
+  name = "bendrucker-me"
+  subjects = [
+    "repo:${data.github_repository.bendrucker_me.full_name}:pull_request",
+    "repo:${data.github_repository.bendrucker_me.full_name}:ref:refs/heads/main",
+  ]
   github_actions_provider_arn = local.github_actions_provider_arn
 
   values = {
