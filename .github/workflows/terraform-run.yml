@@ -123,8 +123,9 @@ jobs:
 
       # dependabot-auto-merge.yml merges a bump whose plan check passes, so a
       # bump that would change infrastructure fails here and waits for review.
-      - name: Hold infrastructure changes from Dependabot
-        if: inputs.mode == 'plan' && github.actor == 'dependabot[bot]' && steps.plan.outputs.exitcode == '2'
+      # The author identifies one, since github.actor is whoever pushed last.
+      - name: Hold infrastructure changes from dependency bots
+        if: inputs.mode == 'plan' && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]') && steps.plan.outputs.exitcode == '2'
         run: |
           echo "::error::This dependency bump changes infrastructure, so it needs review."
           exit 1
