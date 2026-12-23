@@ -254,9 +254,30 @@ data "aws_iam_policy_document" "agents_cloud_sessions" {
   }
 
   statement {
-    sid       = "ReadWriteEvalCorpus"
-    actions   = ["s3:GetObject", "s3:PutObject"]
+    sid       = "ReadEvalCorpus"
+    actions   = ["s3:GetObject"]
     resources = ["${local.agents_eval_corpus_arn}/*"]
+  }
+
+  # A session uploads its transcripts under sessions/ and uses tmp/ as scratch.
+  statement {
+    sid     = "WriteSessionsAndTmp"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${local.agents_eval_corpus_arn}/sessions/*",
+      "${local.agents_eval_corpus_arn}/tmp/*",
+    ]
+  }
+
+  # Sessions never write the lake index or the bench inputs.
+  statement {
+    sid     = "DenyWriteLakeAndBench"
+    effect  = "Deny"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${local.agents_eval_corpus_arn}/sessions/index/*",
+      "${local.agents_eval_corpus_arn}/session/bench/*",
+    ]
   }
 
   statement {
