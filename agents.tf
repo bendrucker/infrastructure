@@ -260,12 +260,14 @@ data "aws_iam_policy_document" "agents_cloud_sessions" {
   }
 
   # A session uploads its transcripts under sessions/ and uses tmp/ as scratch.
+  # The scheduled friction runs persist their ledger between runs.
   statement {
     sid     = "WriteSessionsAndTmp"
     actions = ["s3:PutObject"]
     resources = [
       "${local.agents_eval_corpus_arn}/sessions/*",
       "${local.agents_eval_corpus_arn}/tmp/*",
+      "${local.agents_eval_corpus_arn}/friction/ledger.jsonl",
     ]
   }
 
