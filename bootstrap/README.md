@@ -45,6 +45,35 @@ terraform -chdir=bootstrap import \
   "claude:actions-sandbox:$id"
 ```
 
+## Signing Certificate
+
+`signing.tf` creates the Secrets Manager secret `signing/developer-id` empty, with a role that the `release` environments of the repositories it lists can assume. The certificate is loaded by hand, so it never passes through Terraform.
+
+After the first apply, and after each renewal, export the Developer ID Application certificate and its private key from Keychain Access as `~/Downloads/developer-id.p12`, with a generated password. Then, in zsh:
+
+```sh
+aws sso login --profile Administrator
+read -rs "P12_PASSWORD?Password: " && export P12_PASSWORD
+```
+
+```sh
+p12=~/Downloads/developer-id.p12
+/usr/bin/openssl pkcs12 -in "$p12" -passin env:P12_PASSWORD -nokeys -clcerts \
+  | /usr/bin/openssl x509 -noout -fingerprint -sha1
+base64 -i "$p12" \
+  | jq -cR '{p12_base64: ., p12_password: env.P12_PASSWORD}' \
+  | aws secretsmanager put-secret-value --profile Administrator --region us-east-1 \
+      --secret-id signing/developer-id --secret-string file:///dev/stdin
+```
+
+The first command proves the password and prints the certificate's SHA-1, which each repository pins as `SIGNING_CERT_SHA1`. The second prints the new version's ID and no secret. Once it does, delete the export:
+
+```sh
+rm -f "$p12" && unset P12_PASSWORD
+```
+
+To let another repository sign, limit its `release` environment to `v*` tags, add it to `signing_repositories`, and apply.
+
 ## Tailscale Identity
 
 The root module owns the identity because this root's provider authenticates as it. If it is lost, a root run recreates it and the secret. The root module's own identity lives here, so recovering both at once needs an API access token from the admin console, exported as `TAILSCALE_API_KEY` with the `tailscale` provider's `oauth_client_id` and `identity_token` removed for that run.
