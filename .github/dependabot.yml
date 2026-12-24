@@ -1,7 +1,8 @@
 version: 2
 
-# dependabot-auto-merge.yml enables auto-merge on every bump opened here. The
-# plan check holds back one that would change infrastructure.
+# dependabot-auto-merge.yml enables auto-merge on every bump opened here. A
+# bump is validated, not planned, so the drift check reports any change it
+# makes to the plan.
 
 updates:
   - package-ecosystem: "terraform"

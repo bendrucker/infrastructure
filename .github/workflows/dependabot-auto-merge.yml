@@ -16,9 +16,8 @@ permissions: {}
 
 jobs:
   # Auto-merge waits on the checks the main ruleset requires. One of them is
-  # "plan / terraform", which terraform-run.yml fails for a Dependabot plan
-  # that has changes, so only a bump that leaves infrastructure untouched
-  # merges itself.
+  # "plan / terraform", which for a Dependabot bump validates the configuration
+  # and plans nothing.
   auto-merge:
     if: >-
       github.event_name != 'pull_request' ||
