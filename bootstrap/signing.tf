@@ -14,7 +14,7 @@ locals {
   # Repositories that sign with the certificate. A repository's `release`
   # environment must admit only `v*` tags before it is listed: any run in that
   # environment can read the key.
-  signing_repositories = toset(["sqlite-mcp"])
+  signing_repositories = toset(["sqlite-mcp", "tailgate"])
 }
 
 data "github_repository" "signing" {
