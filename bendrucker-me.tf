@@ -103,13 +103,14 @@ removed {
 
 locals {
   # One per resource the terraform root manages, plus the zone read every
-  # zone-scoped API call is gated on. All three groups are
+  # zone-scoped API call is gated on. All four groups are
   # com.cloudflare.api.account.zone, so unlike the CI token above this needs no
   # account policy at all and cannot reach Workers, R2, or D1.
   bendrucker_me_terraform_permission_group_names = [
     "Zone Read",
     "DNS Write",                   # cloudflare_dns_record.apex
     "Dynamic URL Redirects Write", # cloudflare_ruleset.redirects
+    "Zone Transform Rules Write",  # cloudflare_ruleset.response_headers
   ]
 
   bendrucker_me_terraform_permission_groups = [
