@@ -2,57 +2,27 @@ locals {
   account_id = "278105230435"
 }
 
-# Narrows the AdministratorAccess the static key carried down to what the root
-# module actually manages: two S3 archives, Identity Center, and roles under
-# /managed/. Everything else in the root is Cloudflare and Tailscale, which
-# authenticate on their own credentials.
+# The root module applies as this role. AWS's PowerUserAccess covers every
+# service it might manage, so adding one needs no change here. That policy
+# leaves out IAM and Organizations, and the statements below grant what the
+# root module uses of each.
 #
-# This narrows the surface. It does not make the role non-administrative, and it
-# should not be read as if it did. Two grants below remain admin-equivalent to
-# anyone who can execute code in a run:
+# The role is admin-equivalent to anyone who can execute code in a run:
 #
-#   - IdentityCenter grants sso:* and identitystore:* on "*", because Identity
-#     Center has no resource-level support. CreateUser plus CreateAccountAssignment
-#     against the existing AdministratorAccess permission set mints a new admin.
+#   - PowerUserAccess includes sso:* and identitystore:*. CreateUser plus
+#     CreateAccountAssignment against the existing AdministratorAccess permission
+#     set mints a new admin.
 #   - ManagedRoles can create a role under /managed/ with a trust policy copied
 #     from this one and an inline policy of its choosing, then assume it.
-#   - MemberAccountAccess assumes OrganizationAccountAccessRole, which is
-#     administrator inside every member account. Member accounts isolate
+#   - PowerUserAccess includes sts:AssumeRole, and OrganizationAccountAccessRole
+#     is administrator inside every member account. Member accounts isolate
 #     workloads from each other and from this account, never from the control
 #     plane that creates them.
 #
-# Pull requests now plan under terraform-plan (below), so the first two are
-# reachable only from main. The third is not: see terraform_plan. Closing the
-# rest needs a permissions boundary on role creation, which is follow-up work. The
-# status quo before this file existed was a static key holding the
-# AdministratorAccess managed policy outright, so this is a narrowing either way.
+# Pull requests plan under terraform-plan (below), so the first two are reachable
+# only from main. The third is not: see terraform_plan. Closing them needs a
+# permissions boundary on role creation.
 data "aws_iam_policy_document" "terraform" {
-  statement {
-    sid     = "Archives"
-    actions = ["s3:*"]
-
-    resources = [
-      "arn:aws:s3:::ben-drucker-documents",
-      "arn:aws:s3:::ben-drucker-documents/*",
-      "arn:aws:s3:::ben-drucker-photos",
-      "arn:aws:s3:::ben-drucker-photos/*",
-    ]
-  }
-
-  # Identity Center has almost no resource-level support, so these are scoped by
-  # action only.
-  statement {
-    sid = "IdentityCenter"
-
-    actions = [
-      "sso:*",
-      "sso-directory:*",
-      "identitystore:*",
-    ]
-
-    resources = ["*"]
-  }
-
   statement {
     sid = "Organizations"
 
@@ -98,19 +68,9 @@ data "aws_iam_policy_document" "terraform" {
     resources = ["*"]
   }
 
-  # OrganizationAccountAccessRole is the administrator role Organizations
-  # provisions in every member account it creates. Assuming it is how the root
-  # module reaches into a member account to lay down that account's own OIDC
-  # provider and workspace role. See the header for what this grant is worth.
-  statement {
-    sid       = "MemberAccountAccess"
-    actions   = ["sts:AssumeRole"]
-    resources = ["arn:aws:iam::*:role/OrganizationAccountAccessRole"]
-  }
-
   # Creating account assignments from the organization's management account needs
-  # IAM permissions on the roles Identity Center provisions, which the sso:* actions
-  # above do not cover.
+  # IAM permissions on the roles Identity Center provisions, which PowerUserAccess
+  # does not cover.
   # https://docs.aws.amazon.com/singlesignon/latest/userguide/iam-auth-access-using-id-policies.html
   statement {
     sid = "IdentityCenterProvisionedRoles"
@@ -178,14 +138,6 @@ data "aws_iam_policy_document" "terraform" {
     ]
   }
 
-  # App roots read their Cloudflare tokens from these secrets, and the root
-  # module writes them (modules/app-root).
-  statement {
-    sid       = "AppRootSecrets"
-    actions   = ["secretsmanager:*"]
-    resources = ["arn:aws:secretsmanager:us-east-1:${local.account_id}:secret:terraform/*"]
-  }
-
   # The account-level switch behind the token bootstrap exchanges with Tailscale
   # (the root module's bootstrap.tf). Disable is withheld so a run can't cut off
   # bootstrap's Tailscale access.
@@ -200,26 +152,37 @@ data "aws_iam_policy_document" "terraform" {
     resources = ["*"]
   }
 
+  # Only the release environments in signing.tf read the signing certificate.
   statement {
-    sid       = "ListSecrets"
-    actions   = ["secretsmanager:ListSecrets"]
-    resources = ["*"]
+    sid       = "DenySigningCertificate"
+    effect    = "Deny"
+    actions   = ["secretsmanager:*"]
+    resources = [aws_secretsmanager_secret.signing.arn]
   }
 
+  # Previous versions are the rollback path for a bad apply, so a run can't
+  # delete them, stop keeping them, or expire them.
   statement {
-    sid     = "StateBucket"
-    actions = ["s3:ListBucket"]
+    sid    = "DenyStateDestruction"
+    effect = "Deny"
 
-    resources = [aws_s3_bucket.state.arn]
-  }
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteObjectVersion",
+      "s3:PutBucketVersioning",
+      "s3:PutLifecycleConfiguration",
+    ]
 
-  # The lockfile sits beside the state object, so the delete covers releasing
-  # the lock.
-  statement {
-    sid       = "StateObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.state.arn}/infrastructure/*"]
+    resources = [
+      aws_s3_bucket.state.arn,
+      "${aws_s3_bucket.state.arn}/*",
+    ]
   }
+}
+
+resource "aws_iam_role_policy_attachment" "terraform_power_user" {
+  role       = aws_iam_role.terraform.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
 }
 
 resource "aws_iam_role_policy" "terraform" {
